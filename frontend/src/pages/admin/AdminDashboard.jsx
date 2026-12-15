@@ -1,24 +1,23 @@
-import { Outlet } from "react-router-dom";
-import Footer from "./AdminLayout/footer";
-import Header from "./AdminLayout/header";
-import SideNav from "./AdminLayout/sidenavbar";
+import DashboardLayout from "../../components/DashboardLayout";
+
+const ADMIN_NAV = [
+  { to: "/admin/viewmenu", label: "Menu Catalog", icon: "bi-grid" },
+  { to: "/admin/addmenu", label: "Add Dish", icon: "bi-plus-square" },
+  { to: "/admin/vieworders", label: "Orders & Billing", icon: "bi-receipt" },
+  { to: "/admin/createStaff", label: "Staff Members", icon: "bi-people" },
+  { to: "/admin/adddiscount", label: "Discounts", icon: "bi-percent" },
+  { to: "/admin/viewfeedbacks", label: "Feedbacks", icon: "bi-chat-square-quote" }
+];
 
 function AdminDashboard() {
   return (
-    <div className="vh-100 d-flex flex-column overflow-hidden">
-      <Header />
-
-      <div className="flex-grow-1 d-flex overflow-hidden">
-        <SideNav />
-
-        <main className="flex-grow-1 p-4 bg-light overflow-auto">
-          <Outlet />
-        </main>
-
-      </div>
-
-      <Footer />
-    </div>
+    <DashboardLayout
+      roleLabel="Admin"
+      homePath="/admin/viewmenu"
+      profilePath="/admin/userprofile"
+      navItems={ADMIN_NAV}
+      navLayout="sidebar"
+    />
   );
 }
 

@@ -1,23 +1,19 @@
-import { Outlet } from "react-router-dom";
+import DashboardLayout from "../../components/DashboardLayout";
 
-import Footer from "../waiter/WaiterLayout/footer";
-import Header from "../waiter/WaiterLayout/header";
-import SideNav from "../waiter/WaiterLayout/sidenavbar";
+const WAITER_NAV = [
+  { to: "/waiter/orderlist", label: "Ready Orders", icon: "bi-bell" },
+  { to: "/waiter/viewmenu", label: "Browse Menu", icon: "bi-book" }
+];
 
 function WaiterDashboard() {
   return (
-    <div className="d-flex flex-column vh-100">
-      <Header />
-
-      <div className="d-flex flex-grow-1">
-        <SideNav />
-        <main className="flex-grow-1 p-4 bg-light">
-          <Outlet />
-        </main>
-      </div>
-
-      <Footer />
-    </div>
+    <DashboardLayout
+      roleLabel="Waiter"
+      homePath="/waiter/orderlist"
+      profilePath="/waiter/userprofile"
+      navItems={WAITER_NAV}
+      navLayout="sidebar"
+    />
   );
 }
 

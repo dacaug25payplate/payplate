@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import api from "../api";
+import PageHeader from "../components/PageHeader";
+import { ListSkeleton } from "../components/LoadingState";
 
 function UserProfile() {
   const userId = useSelector((state) => state.user.user?.userid);
@@ -12,7 +14,7 @@ function UserProfile() {
 
   useEffect(() => {
     if (!userId) {
-      setError("Please login to view your profile.");
+      setError("Please sign in to view your profile.");
       return;
     }
 
@@ -26,7 +28,7 @@ function UserProfile() {
       } catch (err) {
         console.error(err);
         if (!cancelled) {
-          setError("Failed to load profile.");
+          setError("Failed to load profile details.");
         }
       }
     };
@@ -39,50 +41,64 @@ function UserProfile() {
 
   if (error) {
     return (
-      <div className="container mt-4">
-        <div className="alert alert-warning text-center">{error}</div>
+      <div className="alert alert-warning" role="alert">
+        {error}
       </div>
     );
   }
 
   if (!user) {
-    return <p className="text-center mt-4">Loading profile...</p>;
+    return <ListSkeleton rows={2} />;
   }
 
-  return (
-    <div className="container mt-4">
-      <div
-        className="card p-4 shadow-sm"
-        style={{ maxWidth: "400px", margin: "auto", borderRadius: "14px" }}
-      >
-        <div className="text-center mb-3">
-          <img
-            src="https://cdn-icons-png.flaticon.com/512/149/149071.png"
-            alt="profile"
-            width="80"
-            height="80"
-            className="rounded-circle"
-          />
-          <h5 className="mt-2 fw-bold">{user.username}</h5>
-          <small className="text-muted">{user.role?.rolename}</small>
-        </div>
+  const initials = (user.username || "U").slice(0, 2).toUpperCase();
 
-        <div className="mb-2">
-          <strong>Mobile:</strong> {user.mobileno}
-        </div>
-        <div className="mb-2">
-          <strong>Address:</strong> {user.address}
-        </div>
-        <div className="mb-2">
-          <strong>Security Question:</strong> {user.question?.question}
-        </div>
-        <div className="text-center mt-3">
-          <button
-            className="btn btn-outline-dark w-100"
-            onClick={() => navigate("/forgetpassword")}
-          >
-            🔒 Change Password
-          </button>
+  return (
+    <div>
+      <PageHeader
+        title="My Profile"
+        subtitle="Review your account details and security settings."
+      />
+
+      <div className="row justify-content-center">
+        <div className="col-12 col-md-8 col-lg-6">
+          <div className="pp-card p-4">
+            <div className="d-flex align-items-center gap-3 pb-4 mb-4 border-bottom">
+              <div
+                className="pp-avatar-circle flex-shrink-0"
+                style={{ width: "64px", height: "64px", fontSize: "1.375rem" }}
+                aria-hidden="true"
+              >
+                {initials}
+              </div>
+              <div>
+                <h2 className="h5 fw-bold mb-1">{user.username}</h2>
+                <span className="pp-badge pp-badge-ready">{user.role?.rolename || "Member"}</span>
+              </div>
+            </div>
+
+            <dl className="row mb-4 g-3">
+              <div className="col-sm-4 text-muted small fw-semibold">Mobile Number</div>
+              <dd className="col-sm-8 mb-0 pp-tabular">{user.mobileno || "—"}</dd>
+
+              <div className="col-sm-4 text-muted small fw-semibold">Address</div>
+              <dd className="col-sm-8 mb-0">{user.address || "—"}</dd>
+
+              <div className="col-sm-4 text-muted small fw-semibold">Security Question</div>
+              <dd className="col-sm-8 mb-0">{user.question?.question || "—"}</dd>
+            </dl>
+
+            <div className="d-flex justify-content-end pt-3 border-top">
+              <button
+                type="button"
+                className="btn btn-outline-secondary"
+                onClick={() => navigate("/forgetpassword")}
+              >
+                <i className="bi bi-shield-lock me-2" aria-hidden="true" />
+                Change Password
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

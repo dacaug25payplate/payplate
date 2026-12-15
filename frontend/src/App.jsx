@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { createBrowserRouter, RouterProvider, Outlet } from "react-router-dom";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -15,7 +15,7 @@ import AddDiscount from "./pages/admin/addDiscount";
 import AdminViewFeedbacks from "./pages/admin/AdminViewFeedbacks";
 import StaffList from "./pages/admin/staffList";
 import StaffRegister from "./pages/admin/staffRegister";
-import AddMenu from "./pages/admin/AddMenu"
+import AddMenu from "./pages/admin/AddMenu";
 import UserViewmenu from "./pages/user/UserViewMenu";
 import ViewOrder from "./pages/cook/ViewOrder";
 import UserViewOrder from "./pages/user/UserViewOrder";
@@ -24,34 +24,22 @@ import WaiterViewMenu from "./pages/waiter/WaiterViewMenu";
 import OrderList from "./pages/waiter/OrderList";
 import UserProfile from "./pages/UserProfile";
 import ViewBill from "./pages/user/ViewBill";
-import AddFeedback from "./pages/user/AddFeedback"
+import AddFeedback from "./pages/user/AddFeedback";
 
-/* 🔔 CENTER TOAST */
+/* TOAST NOTIFICATIONS */
 import CenterToast from "./pages/CenterToast";
 import { registerToast } from "./Services/toastrService";
 
 const AuthLayoutWithNavbar = () => (
-  <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        flexDirection: "column"
-      }}
-    >
-      <Navbar />
-
-      <main
-        style={{
-          flex: 1,
-          padding: "16px",
-          backgroundColor: "#f8f9fa",
-          overflowY: "auto"
-        }}
-      >
-        <Outlet />
-      </main>
-      
-    </div>
+  <div className="pp-shell">
+    <Navbar />
+    <main className="flex-grow-1 d-flex flex-column py-4 px-3">
+      <Outlet />
+    </main>
+    <footer className="pp-footer">
+      © 2026 PayPlate • Restaurant Order &amp; Billing System
+    </footer>
+  </div>
 );
 
 const router = createBrowserRouter([
@@ -73,11 +61,11 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
-       { index: true, element: <Viewmenu /> }, 
-      { path: "/admin/createStaff", element: <StaffList/> },
-       { path: "/admin/addStaff", element: <StaffRegister/> },
-       { path: "/admin/addmenu", element: <AddMenu /> },
-      { path: "/admin/viewmenu", element: <Viewmenu/> },
+      { index: true, element: <Viewmenu /> },
+      { path: "/admin/createStaff", element: <StaffList /> },
+      { path: "/admin/addStaff", element: <StaffRegister /> },
+      { path: "/admin/addmenu", element: <AddMenu /> },
+      { path: "/admin/viewmenu", element: <Viewmenu /> },
       { path: "/admin/adddiscount", element: <AddDiscount /> },
       { path: "/admin/viewfeedbacks", element: <AdminViewFeedbacks /> },
       { path: "/admin/vieworders", element: <AdminViewOrders /> },
@@ -92,7 +80,7 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
-       { index: true, element: <ViewOrder /> }, 
+      { index: true, element: <ViewOrder /> },
       { path: "/cook/vieworder", element: <ViewOrder /> },
       { path: "/cook/userprofile", element: <UserProfile /> }
     ]
@@ -119,48 +107,34 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
-       { index: true, element: <UserViewmenu /> },
-       {path : "/user/vieworder",element : <UserViewOrder/>},
+      { index: true, element: <UserViewmenu /> },
+      { path: "/user/vieworder", element: <UserViewOrder /> },
       { path: "/user/viewmenu", element: <UserViewmenu /> },
       { path: "/user/viewbill/:orderId", element: <ViewBill /> },
       { path: "/user/addfeedback/:orderId", element: <AddFeedback /> },
       { path: "/user/userprofile", element: <UserProfile /> }
-
     ]
   }
 ]);
 
 function App() {
-  const [toast, setToast] = useState({
-    show: false,
-    type: "",
-    message: ""
-  });
+  const [toasts, setToasts] = useState([]);
 
   useEffect(() => {
     registerToast((type, message) => {
-      setToast({
-        show: true,
-        type,
-        message
-      });
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
     });
+  }, []);
+
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   return (
     <>
-      {/* ROUTER */}
       <RouterProvider router={router} />
-
-      {/* CENTER TOAST MODAL */}
-      <CenterToast
-        show={toast.show}
-        type={toast.type}
-        message={toast.message}
-        onClose={() =>
-          setToast(prev => ({ ...prev, show: false }))
-        }
-      />
+      <CenterToast toasts={toasts} onDismiss={dismissToast} />
     </>
   );
 }
