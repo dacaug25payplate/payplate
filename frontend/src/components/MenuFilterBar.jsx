@@ -1,23 +1,19 @@
-/**
- * Reusable search + category chips + subcategory dropdown filter bar for menu pages.
- */
 function MenuFilterBar({
   searchText,
   onSearchChange,
   categories,
-  categoryid,
+  categoryId,
   onCategoryChange,
   subCategories,
-  subcategoryid,
+  subCategoryId,
   onSubCategoryChange,
   onReset
 }) {
-  const hasFilters = Boolean(searchText || categoryid !== null || subcategoryid !== "");
+  const hasFilters = Boolean(searchText || categoryId !== null || subCategoryId !== "");
 
   return (
     <div className="pp-card p-3 mb-4">
       <div className="row g-3 align-items-center">
-        {/* Search Input */}
         <div className="col-12 col-md-6 col-lg-5">
           <label htmlFor="menu-search-input" className="visually-hidden">
             Search menu items
@@ -30,14 +26,13 @@ function MenuFilterBar({
               id="menu-search-input"
               type="search"
               className="form-control border-start-0"
-              placeholder="Search dishes, categories, or styles..."
+              placeholder="Search dishes, categories, or descriptions..."
               value={searchText}
               onChange={(e) => onSearchChange(e.target.value)}
             />
           </div>
         </div>
 
-        {/* Subcategory Select */}
         <div className="col-12 col-sm-6 col-md-4 col-lg-4">
           <label htmlFor="menu-subcategory-select" className="visually-hidden">
             Filter by subcategory
@@ -45,55 +40,49 @@ function MenuFilterBar({
           <select
             id="menu-subcategory-select"
             className="form-select"
-            value={subcategoryid}
+            value={subCategoryId}
             onChange={(e) => onSubCategoryChange(e.target.value)}
           >
-            <option value="">All Subcategories</option>
+            <option value="">All Courses</option>
             {subCategories.map((sc) => (
-              <option key={sc.subcategoryid} value={sc.subcategoryid}>
-                {sc.subcategoryname}
+              <option key={sc.id} value={sc.id}>
+                {sc.name}
               </option>
             ))}
           </select>
         </div>
 
-        {/* Reset Filters */}
         <div className="col-12 col-sm-6 col-md-2 col-lg-3 text-sm-end">
           {hasFilters && (
-            <button
-              type="button"
-              className="btn btn-outline-secondary w-100 w-sm-auto"
-              onClick={onReset}
-            >
+            <button type="button" className="btn btn-outline-secondary w-100 w-sm-auto" onClick={onReset}>
               <i className="bi bi-x-circle me-1" aria-hidden="true" />
-              Clear Filters
+              Clear
             </button>
           )}
         </div>
       </div>
 
-      {/* Category Chips */}
       {categories.length > 0 && (
         <div className="d-flex flex-wrap gap-2 mt-3 pt-3 border-top" role="group" aria-label="Category filter">
           <button
             type="button"
-            className={`pp-chip ${categoryid === null ? "active" : ""}`}
-            aria-pressed={categoryid === null}
+            className={`pp-chip ${categoryId === null ? "active" : ""}`}
+            aria-pressed={categoryId === null}
             onClick={() => onCategoryChange(null)}
           >
-            All Categories
+            All
           </button>
           {categories.map((cat) => {
-            const active = categoryid === cat.categoryid;
+            const active = categoryId === cat.id;
             return (
               <button
-                key={cat.categoryid}
+                key={cat.id}
                 type="button"
                 className={`pp-chip ${active ? "active" : ""}`}
                 aria-pressed={active}
-                onClick={() => onCategoryChange(active ? null : cat.categoryid)}
+                onClick={() => onCategoryChange(active ? null : cat.id)}
               >
-                {cat.categoryname}
+                {cat.name}
               </button>
             );
           })}

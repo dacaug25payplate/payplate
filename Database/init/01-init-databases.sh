@@ -1,0 +1,25 @@
+#!/bin/bash
+set -e
+
+SERVICE_PASS="${DB_SERVICE_PASSWORD:-${MYSQL_ROOT_PASSWORD:-payplate_root}}"
+
+mysql -u root -p"${MYSQL_ROOT_PASSWORD}" <<-EOSQL
+  CREATE DATABASE IF NOT EXISTS auth_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+  CREATE DATABASE IF NOT EXISTS restaurant_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+  CREATE DATABASE IF NOT EXISTS menu_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+  CREATE DATABASE IF NOT EXISTS order_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+  CREATE DATABASE IF NOT EXISTS billing_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+  CREATE USER IF NOT EXISTS 'auth_user'@'%' IDENTIFIED BY '${SERVICE_PASS}';
+  CREATE USER IF NOT EXISTS 'restaurant_user'@'%' IDENTIFIED BY '${SERVICE_PASS}';
+  CREATE USER IF NOT EXISTS 'menu_user'@'%' IDENTIFIED BY '${SERVICE_PASS}';
+  CREATE USER IF NOT EXISTS 'order_user'@'%' IDENTIFIED BY '${SERVICE_PASS}';
+  CREATE USER IF NOT EXISTS 'billing_user'@'%' IDENTIFIED BY '${SERVICE_PASS}';
+
+  GRANT ALL PRIVILEGES ON auth_db.* TO 'auth_user'@'%';
+  GRANT ALL PRIVILEGES ON restaurant_db.* TO 'restaurant_user'@'%';
+  GRANT ALL PRIVILEGES ON menu_db.* TO 'menu_user'@'%';
+  GRANT ALL PRIVILEGES ON order_db.* TO 'order_user'@'%';
+  GRANT ALL PRIVILEGES ON billing_db.* TO 'billing_user'@'%';
+  FLUSH PRIVILEGES;
+EOSQL

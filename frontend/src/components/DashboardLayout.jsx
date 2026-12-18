@@ -3,17 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import useLogout from "../pages/Logout";
 
-/**
- * Unified application shell shared across Admin, Cook, Waiter, and User portals.
- * Supports persistent sidebar + mobile slide-over drawer (staff roles) or horizontal top nav + mobile drawer (customer).
- */
-function DashboardLayout({
-  roleLabel,
-  homePath,
-  profilePath,
-  navItems = [],
-  navLayout = "sidebar"
-}) {
+function DashboardLayout({ roleLabel, homePath, profilePath, navItems = [], liveConnected }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -25,57 +15,41 @@ function DashboardLayout({
   const dropdownRef = useRef(null);
   const drawerRef = useRef(null);
 
-  const username = user?.username || "Account";
-  const initials = username.slice(0, 2).toUpperCase();
+  const displayName = user?.fullName || user?.username || "Account";
+  const initials = displayName.slice(0, 2).toUpperCase();
 
-  // Close profile dropdown on click outside or Escape
   useEffect(() => {
     if (!menuOpen) return;
-
-    const handleClickOutside = (e) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
-        setMenuOpen(false);
-      }
+    const onOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) setMenuOpen(false);
     };
-    const handleKeyDown = (e) => {
+    const onEsc = (e) => {
       if (e.key === "Escape") setMenuOpen(false);
     };
-
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onEsc);
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onEsc);
     };
   }, [menuOpen]);
 
-  // Sync native <dialog> mobile drawer
   useEffect(() => {
     const drawer = drawerRef.current;
     if (!drawer) return;
-    if (drawerOpen && !drawer.open) {
-      drawer.showModal();
-    } else if (!drawerOpen && drawer.open) {
-      drawer.close();
-    }
+    if (drawerOpen && !drawer.open) drawer.showModal();
+    else if (!drawerOpen && drawer.open) drawer.close();
   }, [drawerOpen]);
 
-  // Close mobile drawer on route change
   useEffect(() => {
     setDrawerOpen(false);
     setMenuOpen(false);
   }, [location.pathname]);
 
-  const handleDrawerBackdropClick = (e) => {
-    const drawer = drawerRef.current;
-    if (!drawer) return;
-    const rect = drawer.getBoundingClientRect();
-    const clickedOutside =
-      e.clientX < rect.left ||
-      e.clientX > rect.right ||
-      e.clientY < rect.top ||
-      e.clientY > rect.bottom;
-    if (clickedOutside) {
+  const handleDrawerBackdrop = (e) => {
+    const rect = drawerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
       setDrawerOpen(false);
     }
   };
@@ -103,7 +77,6 @@ function DashboardLayout({
         Skip to main content
       </a>
 
-      {/* TOP HEADER */}
       <header className="pp-header">
         <div className="d-flex align-items-center gap-2 gap-md-3">
           {navItems.length > 0 && (
@@ -112,7 +85,6 @@ function DashboardLayout({
               className="btn btn-sm btn-outline-light d-lg-none border-0"
               aria-label="Open navigation menu"
               aria-expanded={drawerOpen}
-              aria-controls="pp-mobile-drawer"
               onClick={() => setDrawerOpen(true)}
             >
               <i className="bi bi-list fs-5" aria-hidden="true" />
@@ -127,24 +99,25 @@ function DashboardLayout({
             {roleLabel && <span className="pp-role-pill d-none d-sm-inline-block">{roleLabel}</span>}
           </NavLink>
 
-          {/* Horizontal Nav for Customer (topnav) on lg+ */}
-          {navLayout === "topnav" && navItems.length > 0 && (
-            <nav aria-label="Primary" className="d-none d-lg-flex align-items-center gap-1 ms-3">
-              {navItems.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) => `pp-header-nav-link ${isActive ? "active" : ""}`}
-                >
-                  <i className={`bi ${item.icon}`} aria-hidden="true" />
-                  <span>{item.label}</span>
-                </NavLink>
-              ))}
-            </nav>
+          {liveConnected !== undefined && (
+            <span
+              className="d-none d-md-inline-flex align-items-center gap-1 small px-2 py-1 rounded-pill"
+              style={{ background: "rgba(255,255,255,0.08)", fontSize: "0.72rem" }}
+              title={liveConnected ? "Real-time updates connected" : "Connecting to live updates..."}
+            >
+              <span
+                className="rounded-circle"
+                style={{
+                  width: "7px",
+                  height: "7px",
+                  backgroundColor: liveConnected ? "#22c55e" : "#f59e0b"
+                }}
+              />
+              {liveConnected ? "Live" : "Syncing"}
+            </span>
           )}
         </div>
 
-        {/* PROFILE MENU */}
         <div className="position-relative" ref={dropdownRef}>
           <button
             type="button"
@@ -156,16 +129,16 @@ function DashboardLayout({
             <span className="pp-avatar-circle" aria-hidden="true">
               {initials}
             </span>
-            <span className="small fw-semibold d-none d-sm-inline">{username}</span>
+            <span className="small fw-semibold d-none d-sm-inline">{displayName}</span>
             <i className={`bi bi-chevron-${menuOpen ? "up" : "down"} small opacity-75`} aria-hidden="true" />
           </button>
 
           {menuOpen && (
-            <div className="pp-dropdown-menu" role="menu" aria-label="Account menu">
+            <div className="pp-dropdown-menu" role="menu">
               <div className="px-2 py-2 border-bottom mb-1">
-                <div className="fw-bold small text-truncate">{username}</div>
+                <div className="fw-bold small text-truncate">{displayName}</div>
                 <div className="text-muted" style={{ fontSize: "0.75rem" }}>
-                  {user?.role?.rolename || roleLabel}
+                  @{user?.username} • {roleLabel}
                 </div>
               </div>
 
@@ -179,20 +152,7 @@ function DashboardLayout({
                 }}
               >
                 <i className="bi bi-person" aria-hidden="true" />
-                <span>My Profile</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                className="pp-dropdown-item"
-                onClick={() => {
-                  setMenuOpen(false);
-                  navigate("/forgetpassword");
-                }}
-              >
-                <i className="bi bi-key" aria-hidden="true" />
-                <span>Change Password</span>
+                <span>Account &amp; Password</span>
               </button>
 
               <hr className="my-1" />
@@ -214,9 +174,8 @@ function DashboardLayout({
         </div>
       </header>
 
-      {/* BODY */}
       <div className="pp-body">
-        {navLayout === "sidebar" && navItems.length > 0 && (
+        {navItems.length > 0 && (
           <aside className="pp-sidebar d-none d-lg-flex" aria-label="Sidebar navigation">
             <div className="px-3 pt-3 pb-2 border-bottom">
               <div className="text-uppercase text-muted fw-bold" style={{ fontSize: "0.7rem", letterSpacing: "0.06em" }}>
@@ -234,17 +193,15 @@ function DashboardLayout({
         </main>
       </div>
 
-      {/* MOBILE DRAWER */}
       <dialog
         ref={drawerRef}
-        id="pp-mobile-drawer"
         className="pp-drawer-left"
         aria-label={`${roleLabel} navigation`}
         onCancel={(e) => {
           e.preventDefault();
           setDrawerOpen(false);
         }}
-        onClick={handleDrawerBackdropClick}
+        onClick={handleDrawerBackdrop}
       >
         <div className="pp-dialog-header">
           <div className="d-flex align-items-center gap-2">
@@ -254,26 +211,18 @@ function DashboardLayout({
             <div>
               <div className="fw-bold small">PayPlate</div>
               <div className="text-muted" style={{ fontSize: "0.75rem" }}>
-                {roleLabel} Menu
+                {roleLabel}
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            className="btn-close"
-            aria-label="Close navigation menu"
-            onClick={() => setDrawerOpen(false)}
-          />
+          <button type="button" className="btn-close" aria-label="Close menu" onClick={() => setDrawerOpen(false)} />
         </div>
         <nav aria-label="Mobile navigation" className="flex-grow-1 overflow-y-auto">
           {renderNavList(() => setDrawerOpen(false))}
         </nav>
       </dialog>
 
-      {/* FOOTER */}
-      <footer className="pp-footer">
-        © 2026 PayPlate • Restaurant Order &amp; Billing System
-      </footer>
+      <footer className="pp-footer">© 2026 PayPlate • Multi-Restaurant QR Dine-In &amp; POS</footer>
     </div>
   );
 }

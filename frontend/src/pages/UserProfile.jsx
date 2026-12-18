@@ -1,104 +1,98 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useSelector } from "react-redux";
-import { useNavigate } from "react-router-dom";
 import api from "../api";
+import toastr from "../Services/toastrService";
 import PageHeader from "../components/PageHeader";
-import { ListSkeleton } from "../components/LoadingState";
+import { getErrorMessage } from "../lib/format";
 
 function UserProfile() {
-  const userId = useSelector((state) => state.user.user?.userid);
+  const user = useSelector((state) => state.user.user);
+  const [form, setForm] = useState({ currentPassword: "", newPassword: "" });
+  const [saving, setSaving] = useState(false);
 
-  const [user, setUser] = useState(null);
-  const [error, setError] = useState("");
-  const navigate = useNavigate();
+  if (!user) return null;
+  const initials = (user.fullName || user.username || "U").slice(0, 2).toUpperCase();
 
-  useEffect(() => {
-    if (!userId) {
-      setError("Please sign in to view your profile.");
+  const handlePasswordChange = async (e) => {
+    e.preventDefault();
+    if (form.newPassword.length < 6) {
+      toastr.warning("New password must be at least 6 characters.");
       return;
     }
-
-    let cancelled = false;
-    const getUserProfile = async () => {
-      try {
-        const res = await api.get(`/api/user/currentuserprofile/${userId}`);
-        if (!cancelled) {
-          setUser(res.data);
-        }
-      } catch (err) {
-        console.error(err);
-        if (!cancelled) {
-          setError("Failed to load profile details.");
-        }
-      }
-    };
-
-    getUserProfile();
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
-
-  if (error) {
-    return (
-      <div className="alert alert-warning" role="alert">
-        {error}
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <ListSkeleton rows={2} />;
-  }
-
-  const initials = (user.username || "U").slice(0, 2).toUpperCase();
+    setSaving(true);
+    try {
+      await api.post("/api/v1/auth/change-password", form);
+      toastr.success("Password updated successfully.");
+      setForm({ currentPassword: "", newPassword: "" });
+    } catch (err) {
+      toastr.error(getErrorMessage(err, "Failed to update password."));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div>
-      <PageHeader
-        title="My Profile"
-        subtitle="Review your account details and security settings."
-      />
+      <PageHeader title="Account & Password" subtitle="View your workspace assignment and update credentials." />
 
-      <div className="row justify-content-center">
-        <div className="col-12 col-md-8 col-lg-6">
-          <div className="pp-card p-4">
-            <div className="d-flex align-items-center gap-3 pb-4 mb-4 border-bottom">
+      <div className="row g-4">
+        <div className="col-12 col-lg-5">
+          <div className="pp-card p-4 h-100">
+            <div className="d-flex align-items-center gap-3 pb-3 mb-3 border-bottom">
               <div
                 className="pp-avatar-circle flex-shrink-0"
-                style={{ width: "64px", height: "64px", fontSize: "1.375rem" }}
+                style={{ width: "56px", height: "56px", fontSize: "1.2rem" }}
                 aria-hidden="true"
               >
                 {initials}
               </div>
               <div>
-                <h2 className="h5 fw-bold mb-1">{user.username}</h2>
-                <span className="pp-badge pp-badge-ready">{user.role?.rolename || "Member"}</span>
+                <h2 className="h5 fw-bold mb-1">{user.fullName || user.username}</h2>
+                <span className="pp-badge pp-badge-ready">{user.role}</span>
               </div>
             </div>
 
-            <dl className="row mb-4 g-3">
-              <div className="col-sm-4 text-muted small fw-semibold">Mobile Number</div>
-              <dd className="col-sm-8 mb-0 pp-tabular">{user.mobileno || "—"}</dd>
-
-              <div className="col-sm-4 text-muted small fw-semibold">Address</div>
-              <dd className="col-sm-8 mb-0">{user.address || "—"}</dd>
-
-              <div className="col-sm-4 text-muted small fw-semibold">Security Question</div>
-              <dd className="col-sm-8 mb-0">{user.question?.question || "—"}</dd>
+            <dl className="row mb-0 g-2 small">
+              <dt className="col-5 text-muted">Username</dt>
+              <dd className="col-7 mb-1 fw-medium">@{user.username}</dd>
+              <dt className="col-5 text-muted">Mobile</dt>
+              <dd className="col-7 mb-1 pp-tabular">{user.mobileNo || "—"}</dd>
+              <dt className="col-5 text-muted">Restaurant ID</dt>
+              <dd className="col-7 mb-0 text-truncate pp-tabular">{user.restaurantId || "Platform Global"}</dd>
             </dl>
-
-            <div className="d-flex justify-content-end pt-3 border-top">
-              <button
-                type="button"
-                className="btn btn-outline-secondary"
-                onClick={() => navigate("/forgetpassword")}
-              >
-                <i className="bi bi-shield-lock me-2" aria-hidden="true" />
-                Change Password
-              </button>
-            </div>
           </div>
+        </div>
+
+        <div className="col-12 col-lg-7">
+          <form onSubmit={handlePasswordChange} className="pp-card p-4">
+            <h2 className="h6 fw-bold mb-3">Change Password</h2>
+            <div className="mb-3">
+              <label htmlFor="cur-pass" className="form-label">Current Password</label>
+              <input
+                id="cur-pass"
+                type="password"
+                className="form-control"
+                value={form.currentPassword}
+                onChange={(e) => setForm({ ...form, currentPassword: e.target.value })}
+                required
+              />
+            </div>
+            <div className="mb-3">
+              <label htmlFor="new-pass" className="form-label">New Password</label>
+              <input
+                id="new-pass"
+                type="password"
+                minLength={6}
+                className="form-control"
+                value={form.newPassword}
+                onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
+                required
+              />
+            </div>
+            <button type="submit" className="btn pp-btn-primary" disabled={saving}>
+              {saving ? "Updating..." : "Update Password"}
+            </button>
+          </form>
         </div>
       </div>
     </div>

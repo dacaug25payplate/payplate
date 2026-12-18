@@ -1,0 +1,21 @@
+{$SITE_ADDRESS::80} {
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy api-gateway:8080 {
+			flush_interval -1
+		}
+	}
+
+	handle /images/* {
+		reverse_proxy api-gateway:8080
+	}
+
+	handle /actuator/health {
+		reverse_proxy api-gateway:8080
+	}
+
+	handle {
+		reverse_proxy frontend:80
+	}
+}

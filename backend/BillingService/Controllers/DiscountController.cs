@@ -1,64 +1,59 @@
+using System.Security.Claims;
 using BillingService.Models;
 using BillingService.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
-namespace BillingService.Controllers
+namespace BillingService.Controllers;
+
+public record CreateDiscountRequest(
+    decimal MinAmount,
+    decimal DiscountPercent,
+    DateTimeOffset? StartDateTime,
+    DateTimeOffset? EndDateTime);
+
+[ApiController]
+[Route("api/v1/discounts")]
+[Authorize]
+public class DiscountController : ControllerBase
 {
-    [ApiController]
-    [Route("api/discounts")]
-    [Authorize]
-    public class DiscountController : ControllerBase
+    private readonly DiscountService _discounts;
+
+    public DiscountController(DiscountService discounts) => _discounts = discounts;
+
+    [HttpGet]
+    [Authorize(Roles = "COUNTER_MANAGER,WAITER")]
+    public async Task<IActionResult> GetAll()
     {
-        private readonly DiscountService _discountService;
+        var restaurantId = Guid.Parse(User.FindFirstValue("restaurantId")!);
+        return Ok(await _discounts.GetAllAsync(restaurantId));
+    }
 
-        public DiscountController(DiscountService discountService)
+    [HttpPost]
+    [Authorize(Roles = "COUNTER_MANAGER")]
+    public async Task<IActionResult> Create([FromBody] CreateDiscountRequest req)
+    {
+        if (req.MinAmount <= 0 || req.DiscountPercent is <= 0 or > 99)
+            return BadRequest(new { detail = "Invalid discount rule values" });
+        if (req.StartDateTime.HasValue && req.EndDateTime.HasValue && req.EndDateTime < req.StartDateTime)
+            return BadRequest(new { detail = "End date must be after start date" });
+
+        var restaurantId = Guid.Parse(User.FindFirstValue("restaurantId")!);
+        var saved = await _discounts.AddAsync(restaurantId, new Discount
         {
-            _discountService = discountService;
-        }
+            MinAmount = req.MinAmount,
+            DiscountPercent = req.DiscountPercent,
+            StartDateTime = req.StartDateTime,
+            EndDateTime = req.EndDateTime
+        });
+        return Ok(saved);
+    }
 
-        // ✅ ADD DISCOUNT (Admin)
-        [HttpPost]
-        [Authorize(Roles = "Admin")]
-        public IActionResult AddDiscount([FromBody] Discount discount)
-        {
-            if (discount.MinAmt <= 0 || discount.Discount1 <= 0 || discount.Discount1 > 99)
-            {
-                return BadRequest("Invalid discount data");
-            }
-
-            discount.Startdatetime ??= DateTime.Now;
-            discount.Enddatetime ??= DateTime.Now.AddYears(1);
-
-            if (discount.Enddatetime < discount.Startdatetime)
-            {
-                return BadRequest("End date must be after start date");
-            }
-
-            var saved = _discountService.AddDiscount(discount);
-            return Ok(saved);
-        }
-
-        // ✅ GET ALL DISCOUNTS (Admin)
-        [HttpGet]
-        public IActionResult GetAllDiscounts()
-        {
-            return Ok(_discountService.GetAllDiscounts());
-        }
-
-        // ✅ DELETE DISCOUNT (Admin)
-        [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
-        public IActionResult DeleteDiscount(int id)
-        {
-            var discount = _discountService.GetById(id);
-            if (discount == null)
-            {
-                return NotFound("Discount not found");
-            }
-
-            _discountService.Delete(id);
-            return NoContent(); // 204
-        }
+    [HttpDelete("{id:guid}")]
+    [Authorize(Roles = "COUNTER_MANAGER")]
+    public async Task<IActionResult> Delete(Guid id)
+    {
+        var restaurantId = Guid.Parse(User.FindFirstValue("restaurantId")!);
+        return await _discounts.DeleteAsync(restaurantId, id) ? NoContent() : NotFound();
     }
 }

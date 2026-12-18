@@ -1,50 +1,46 @@
 package com.payplate.menuservice.entities;
 
+import java.util.UUID;
+
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 
 @Entity
-@Table(name="category")
+@Table(
+    name = "categories",
+    indexes = @Index(name = "idx_cat_restaurant", columnList = "restaurant_id"),
+    uniqueConstraints = @UniqueConstraint(name = "uk_cat_rest_name", columnNames = {"restaurant_id", "name"})
+)
 public class Category {
 
-	@Id
-	@GeneratedValue(strategy = GenerationType.IDENTITY)
-	@Column(name="categoryid")
-	private int categoryid;
-	
-	@Column(name="categoryname")
-	private String categoryname;
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 36)
+    private UUID id;
 
-	public int getCategoryid() {
-		return categoryid;
-	}
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "restaurant_id", nullable = false, length = 36)
+    private UUID restaurantId;
 
-	public void setCategoryid(int categoryid) {
-		this.categoryid = categoryid;
-	}
+    @Column(nullable = false, length = 80)
+    private String name;
 
-	public String getCategoryname() {
-		return categoryname;
-	}
+    public UUID getId() { return id; }
+    public void setId(UUID id) { this.id = id; }
 
-	public void setCategoryname(String categoryname) {
-		this.categoryname = categoryname;
-	}
+    public UUID getRestaurantId() { return restaurantId; }
+    public void setRestaurantId(UUID restaurantId) { this.restaurantId = restaurantId; }
 
-	public Category(int categoryid, String categoryname) {
-		super();
-		this.categoryid = categoryid;
-		this.categoryname = categoryname;
-	}
-
-	public Category() {
-		super();
-		// TODO Auto-generated constructor stub
-	}
-	
-	
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
 }

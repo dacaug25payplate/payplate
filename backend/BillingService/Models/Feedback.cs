@@ -1,19 +1,12 @@
-﻿using System;
-using System.Collections.Generic;
-
 namespace BillingService.Models;
 
-public partial class Feedback
+public class Feedback
 {
-    public int Feedbackid { get; set; }
-
-    public int Userid { get; set; }
-
-    public int Orderid { get; set; }
-
-    public int? Rating { get; set; }
-
+    public Guid Id { get; set; }
+    public Guid RestaurantId { get; set; }
+    public Guid TableSessionId { get; set; }
+    public string TableCode { get; set; } = string.Empty;
+    public int Rating { get; set; }
     public string? Comments { get; set; }
-
-    public DateTime? Feedbackdate { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

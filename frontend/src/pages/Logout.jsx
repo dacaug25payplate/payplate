@@ -1,31 +1,24 @@
-import { useNavigate } from "react-router-dom";
 import { useDispatch } from "react-redux";
+import { useNavigate } from "react-router-dom";
 import api from "../api";
-import { logout as logoutAction } from "../store/userSlice";
+import { logout } from "../store/userSlice";
 import toastr from "../Services/toastrService";
 
 function useLogout() {
-  const navigate = useNavigate();
   const dispatch = useDispatch();
+  const navigate = useNavigate();
 
-  const logout = async () => {
+  return async () => {
     try {
-      const res = await api.post("/api/user/logout");
-      const message =
-        typeof res.data === "string"
-          ? res.data
-          : res.data?.message || "Logged out successfully";
-      toastr.success(message);
-    } catch (err) {
-      console.error(err);
+      await api.post("/api/v1/auth/logout");
+    } catch {
+      // Proceed with local cleanup even if token already expired
     } finally {
-      dispatch(logoutAction());
-      sessionStorage.clear();
+      dispatch(logout());
+      toastr.info("Signed out.");
       navigate("/login");
     }
   };
-
-  return logout;
 }
 
 export default useLogout;

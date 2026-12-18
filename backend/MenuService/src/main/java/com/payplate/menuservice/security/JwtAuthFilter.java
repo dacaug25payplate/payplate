@@ -2,6 +2,9 @@ package com.payplate.menuservice.security;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Set;
+import java.util.UUID;
 
 import javax.crypto.SecretKey;
 
@@ -23,13 +26,18 @@ import jakarta.servlet.http.HttpServletResponse;
 @Component
 public class JwtAuthFilter extends OncePerRequestFilter {
 
+    private static final Set<String> STAFF_ROLES = Set.of("COUNTER_MANAGER", "WAITER", "KOT_KITCHEN");
     private final SecretKey signingKey;
+    private final byte[] internalSecretBytes;
 
-    public JwtAuthFilter(@Value("${jwt.secret}") String secret) {
+    public JwtAuthFilter(
+            @Value("${jwt.secret}") String secret,
+            @Value("${app.internal-secret}") String internalSecret) {
         if (secret == null || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException("jwt.secret must be at least 32 bytes");
         }
         this.signingKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        this.internalSecretBytes = internalSecret.getBytes(StandardCharsets.UTF_8);
     }
 
     @Override
@@ -42,7 +50,20 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
 
         if (HttpMethod.OPTIONS.matches(method)
+                || path.equals("/actuator/health")
+                || path.startsWith("/api/v1/public/")
                 || (HttpMethod.GET.matches(method) && path.startsWith("/images/"))) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        if (path.startsWith("/internal/")) {
+            String provided = request.getHeader("X-Internal-Secret");
+            if (provided == null || !MessageDigest.isEqual(
+                    internalSecretBytes, provided.getBytes(StandardCharsets.UTF_8))) {
+                response.sendError(HttpServletResponse.SC_FORBIDDEN, "Invalid internal secret");
+                return;
+            }
             filterChain.doFilter(request, response);
             return;
         }
@@ -65,10 +86,23 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             }
 
             String role = claims.get("role", String.class);
-            if (!HttpMethod.GET.matches(method) && !"Admin".equals(role)) {
-                response.sendError(HttpServletResponse.SC_FORBIDDEN, "Admin role required");
+            String restId = claims.get("restaurantId", String.class);
+            if (restId == null) {
+                response.sendError(HttpServletResponse.SC_FORBIDDEN, "Restaurant scope required");
                 return;
             }
+
+            if (path.startsWith("/api/v1/menu/manage/") && !"COUNTER_MANAGER".equals(role)) {
+                response.sendError(HttpServletResponse.SC_FORBIDDEN, "COUNTER_MANAGER required");
+                return;
+            }
+            if (path.equals("/api/v1/menu/catalog") && !STAFF_ROLES.contains(role)) {
+                response.sendError(HttpServletResponse.SC_FORBIDDEN, "Staff role required");
+                return;
+            }
+
+            request.setAttribute("authRole", role);
+            request.setAttribute("authRestaurantId", UUID.fromString(restId));
         } catch (JwtException | IllegalArgumentException ex) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired token");
             return;

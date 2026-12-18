@@ -1,131 +1,60 @@
-using System;
-using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
-using Pomelo.EntityFrameworkCore.MySql.Scaffolding.Internal;
 
 namespace BillingService.Models;
 
-public partial class BillingDbContext : DbContext
+public class BillingDbContext : DbContext
 {
-    public BillingDbContext()
-    {
-    }
+    public BillingDbContext(DbContextOptions<BillingDbContext> options) : base(options) { }
 
-    public BillingDbContext(DbContextOptions<BillingDbContext> options)
-        : base(options)
-    {
-    }
-
-    public virtual DbSet<Bill> Bills { get; set; }
-
-    public virtual DbSet<Discount> Discounts { get; set; }
-
-    public virtual DbSet<Feedback> Feedbacks { get; set; }
-
-    public virtual DbSet<OrderRecord> Orders { get; set; }
-
-    public virtual DbSet<OrderStatusRecord> OrderStatuses { get; set; }
-
-    public virtual DbSet<ServingTableRecord> ServingTables { get; set; }
+    public virtual DbSet<Bill> Bills => Set<Bill>();
+    public virtual DbSet<Discount> Discounts => Set<Discount>();
+    public virtual DbSet<Feedback> Feedbacks => Set<Feedback>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder
-            .UseCollation("utf8mb4_0900_ai_ci")
-            .HasCharSet("utf8mb4");
-
-        modelBuilder.Entity<Bill>(entity =>
+        modelBuilder.Entity<Bill>(e =>
         {
-            entity.HasKey(e => e.Billid).HasName("PRIMARY");
-
-            entity.ToTable("bills");
-
-            entity.HasIndex(e => e.Discountid, "fk_bills_discount");
-
-            entity.Property(e => e.Billid).HasColumnName("billid");
-            entity.Property(e => e.Billamount).HasColumnName("billamount");
-            entity.Property(e => e.Discountid).HasColumnName("discountid");
-            entity.Property(e => e.Generateddate)
-                .HasColumnType("datetime")
-                .HasColumnName("generateddate");
-            entity.Property(e => e.Netamount).HasColumnName("netamount");
-            entity.Property(e => e.Orderid).HasColumnName("orderid");
-            entity.Property(e => e.Paymentstatus)
-                .HasMaxLength(10)
-                .HasDefaultValueSql("'unpaid'")
-                .HasColumnName("paymentstatus");
-            entity.Property(e => e.Tax).HasColumnName("tax");
-
-            entity.HasOne(d => d.Discount).WithMany(p => p.Bills)
-                .HasForeignKey(d => d.Discountid)
-                .HasConstraintName("fk_bills_discount");
+            e.ToTable("bills");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnType("char(36)");
+            e.Property(x => x.RestaurantId).HasColumnType("char(36)");
+            e.Property(x => x.TableSessionId).HasColumnType("char(36)");
+            e.Property(x => x.DiscountId).HasColumnType("char(36)");
+            e.Property(x => x.TableCode).HasMaxLength(24);
+            e.Property(x => x.BillNumber).HasMaxLength(32);
+            e.Property(x => x.PaymentMode).HasMaxLength(24);
+            e.Property(x => x.PaymentStatus).HasMaxLength(24);
+            e.Property(x => x.PaymentMethod).HasMaxLength(24);
+            e.Property(x => x.SubtotalAmount).HasPrecision(12, 2);
+            e.Property(x => x.TaxRate).HasPrecision(5, 2);
+            e.Property(x => x.TaxAmount).HasPrecision(12, 2);
+            e.Property(x => x.DiscountAmount).HasPrecision(12, 2);
+            e.Property(x => x.NetAmount).HasPrecision(12, 2);
+            e.HasIndex(x => new { x.RestaurantId, x.TableSessionId }).IsUnique();
+            e.HasOne(x => x.Discount).WithMany().HasForeignKey(x => x.DiscountId).OnDelete(DeleteBehavior.SetNull);
         });
 
-        modelBuilder.Entity<Discount>(entity =>
+        modelBuilder.Entity<Discount>(e =>
         {
-            entity.HasKey(e => e.Discountid).HasName("PRIMARY");
-
-            entity.ToTable("discount");
-
-            entity.Property(e => e.Discountid).HasColumnName("discountid");
-            entity.Property(e => e.Discount1).HasColumnName("discount");
-            entity.Property(e => e.Enddatetime)
-                .HasColumnType("datetime")
-                .HasColumnName("enddatetime");
-            entity.Property(e => e.MinAmt).HasColumnName("min_amt");
-            entity.Property(e => e.Startdatetime)
-                .HasColumnType("datetime")
-                .HasColumnName("startdatetime");
+            e.ToTable("discounts");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnType("char(36)");
+            e.Property(x => x.RestaurantId).HasColumnType("char(36)");
+            e.Property(x => x.MinAmount).HasPrecision(12, 2);
+            e.Property(x => x.DiscountPercent).HasPrecision(5, 2);
+            e.HasIndex(x => x.RestaurantId);
         });
 
-        modelBuilder.Entity<Feedback>(entity =>
+        modelBuilder.Entity<Feedback>(e =>
         {
-            entity.HasKey(e => e.Feedbackid).HasName("PRIMARY");
-
-            entity.ToTable("feedback");
-
-            entity.Property(e => e.Feedbackid).HasColumnName("feedbackid");
-            entity.Property(e => e.Comments)
-                .HasMaxLength(255)
-                .HasColumnName("comments");
-            entity.Property(e => e.Feedbackdate)
-                .HasColumnType("datetime")
-                .HasColumnName("feedbackdate");
-            entity.Property(e => e.Orderid).HasColumnName("orderid");
-            entity.Property(e => e.Rating).HasColumnName("rating");
-            entity.Property(e => e.Userid).HasColumnName("userid");
+            e.ToTable("feedbacks");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnType("char(36)");
+            e.Property(x => x.RestaurantId).HasColumnType("char(36)");
+            e.Property(x => x.TableSessionId).HasColumnType("char(36)");
+            e.Property(x => x.TableCode).HasMaxLength(24);
+            e.Property(x => x.Comments).HasMaxLength(1000);
+            e.HasIndex(x => new { x.RestaurantId, x.TableSessionId }).IsUnique();
         });
-
-        modelBuilder.Entity<OrderRecord>(entity =>
-        {
-            entity.HasKey(e => e.Orderid).HasName("PRIMARY");
-            entity.ToTable("orders");
-            entity.Property(e => e.Orderid).HasColumnName("orderid");
-            entity.Property(e => e.Userid).HasColumnName("userid");
-            entity.Property(e => e.Tableid).HasColumnName("tableid");
-            entity.Property(e => e.Orderstatusid).HasColumnName("orderstatusid");
-            entity.Property(e => e.Orderdatetime).HasColumnType("datetime").HasColumnName("orderdatetime");
-            entity.Property(e => e.Totalamount).HasColumnName("totalamount");
-        });
-
-        modelBuilder.Entity<OrderStatusRecord>(entity =>
-        {
-            entity.HasKey(e => e.Orderstatusid).HasName("PRIMARY");
-            entity.ToTable("orderstatus");
-            entity.Property(e => e.Orderstatusid).HasColumnName("orderstatusid");
-            entity.Property(e => e.Statusname).HasColumnName("statusname");
-        });
-
-        modelBuilder.Entity<ServingTableRecord>(entity =>
-        {
-            entity.HasKey(e => e.Tableid).HasName("PRIMARY");
-            entity.ToTable("servingtable");
-            entity.Property(e => e.Tableid).HasColumnName("tableid");
-            entity.Property(e => e.Status).HasColumnName("status");
-        });
-
-        OnModelCreatingPartial(modelBuilder);
     }
-
-    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
 }
