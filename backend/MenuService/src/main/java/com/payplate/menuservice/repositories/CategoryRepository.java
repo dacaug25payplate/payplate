@@ -1,15 +1,14 @@
 package com.payplate.menuservice.repositories;
 
-import java.util.Optional;
+import java.util.List;
+import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
 
 import com.payplate.menuservice.entities.Category;
 
-@Repository
-public interface CategoryRepository extends JpaRepository<Category, Integer> {
-
-	Optional<Category> findByCategoryid(int categoryid);
-
+public interface CategoryRepository extends JpaRepository<Category, UUID> {
+    List<Category> findByRestaurantIdOrderByNameAsc(UUID restaurantId);
+    boolean existsByRestaurantId(UUID restaurantId);
+    boolean existsByRestaurantIdAndNameIgnoreCase(UUID restaurantId, String name);
 }

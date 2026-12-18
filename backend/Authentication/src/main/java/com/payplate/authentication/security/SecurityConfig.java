@@ -17,47 +17,26 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity
 public class SecurityConfig {
 
-    private final JwtAuthenticationFilter jwtFilter;
-
-    public SecurityConfig(JwtAuthenticationFilter jwtFilter) {
-        this.jwtFilter = jwtFilter;
-    }
-
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        http
-            .csrf(csrf -> csrf.disable())
-            .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                .requestMatchers(
-                    "/api/user/login",
-                    "/api/user/register",
-                    "/api/user/questions",
-                    "/api/user/check-username",
-                    "/api/user/forgot/**",
-                    "/api/user/verify",
-                    "/api/user/update",
-                    "/api/user/logout"
-                ).permitAll()
-                .requestMatchers(
-                    "/api/user/staff",
-                    "/api/user/getstaff",
-                    "/api/user/register-staff",
-                    "/api/user/deleteStaff/**",
-                    "/api/user/getusername/**"
-                ).hasRole("ADMIN")
-                .requestMatchers("/api/user/currentuserprofile/**").authenticated()
-                .anyRequest().authenticated()
-            )
-            .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
-
-        return http.build();
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthenticationFilter jwtFilter)
+            throws Exception {
+        return http
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers("/actuator/health", "/api/v1/auth/login", "/api/v1/auth/logout").permitAll()
+                        .requestMatchers("/internal/v1/**").hasRole("INTERNAL")
+                        .requestMatchers("/api/v1/platform/**").hasRole("SYSTEM_ADMIN")
+                        .requestMatchers("/api/v1/staff/**").hasRole("COUNTER_MANAGER")
+                        .anyRequest().authenticated())
+                .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
+                .build();
     }
 }

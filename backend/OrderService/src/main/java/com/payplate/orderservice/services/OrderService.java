@@ -2,269 +2,199 @@ package com.payplate.orderservice.services;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.payplate.orderservice.entities.OrderItem;
-import com.payplate.orderservice.entities.OrderStatus;
-import com.payplate.orderservice.entities.Orders;
-import com.payplate.orderservice.entities.ServingTable;
-import com.payplate.orderservice.repositories.OrderItemRepository;
-import com.payplate.orderservice.repositories.OrderRepository;
-import com.payplate.orderservice.repositories.OrderStatusRepository;
-import com.payplate.orderservice.repositories.ServingTableRepository;
+import com.payplate.orderservice.dto.OrderDtos.KotView;
+import com.payplate.orderservice.dto.OrderDtos.PlaceKotItemRequest;
+import com.payplate.orderservice.dto.OrderDtos.PlaceKotRequest;
+import com.payplate.orderservice.dto.OrderDtos.ResolvedMenuItem;
+import com.payplate.orderservice.dto.OrderDtos.SessionBillingSummary;
+import com.payplate.orderservice.dto.OrderDtos.SessionInfo;
+import com.payplate.orderservice.dto.OrderDtos.SessionKotsResponse;
+import com.payplate.orderservice.entities.Kot;
+import com.payplate.orderservice.entities.KotItem;
+import com.payplate.orderservice.entities.KotStatus;
+import com.payplate.orderservice.repositories.KotRepository;
+import com.payplate.orderservice.services.ServiceClients.MenuLookupClient;
+import com.payplate.orderservice.services.ServiceClients.SessionLookupClient;
 
 @Service
 public class OrderService {
 
-	private static final int STATUS_PENDING = 1;
-	private static final Set<String> NON_EDITABLE_STATUSES = Set.of("READY", "DELIVERED");
-	private static final Map<String, Integer> STATUS_RANK = Map.of(
-			"PENDING", 1,
-			"IN_PREPARATION", 2,
-			"READY", 3,
-			"DELIVERED", 4);
+    private static final Map<KotStatus, Integer> RANK = Map.of(
+            KotStatus.PENDING, 1,
+            KotStatus.IN_PREPARATION, 2,
+            KotStatus.READY, 3,
+            KotStatus.DELIVERED, 4,
+            KotStatus.VOIDED, 99);
 
-	@Autowired
-	private OrderRepository orderRepository;
+    private final KotRepository kotRepo;
+    private final MenuLookupClient menuClient;
+    private final SessionLookupClient sessionClient;
+    private final KotSseHub sseHub;
 
-	@Autowired
-	private ServingTableRepository servingTableRepository;
+    public OrderService(
+            KotRepository kotRepo,
+            MenuLookupClient menuClient,
+            SessionLookupClient sessionClient,
+            KotSseHub sseHub) {
+        this.kotRepo = kotRepo;
+        this.menuClient = menuClient;
+        this.sessionClient = sessionClient;
+        this.sseHub = sseHub;
+    }
 
-	@Autowired
-	private OrderStatusRepository orderStatusRepository;
+    @Transactional
+    public KotView placeKot(
+            UUID restaurantId,
+            String actorRole,
+            UUID actorSubjectId,
+            UUID tokenSessionId,
+            String idempotencyKey,
+            PlaceKotRequest req) {
 
-	@Autowired
-	private OrderItemRepository orderItemRepository;
+        UUID targetSessionId = "GUEST_TABLE".equals(actorRole) ? tokenSessionId : req.tableSessionId();
+        if (targetSessionId == null) {
+            throw new IllegalArgumentException("tableSessionId is required");
+        }
 
-	@Transactional
-	public Orders confirmOrder(Orders order, Integer authUserId, String authRole) {
-		if (order.getOrderItems() == null || order.getOrderItems().isEmpty()) {
-			throw new IllegalArgumentException("Order must contain at least one item");
-		}
-		if ("User".equals(authRole) && authUserId != null) {
-			order.setUserid(authUserId);
-		}
-		if (order.getUserid() <= 0) {
-			throw new IllegalArgumentException("Valid userid is required");
-		}
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            var existing = kotRepo.findByRestaurantIdAndIdempotencyKey(restaurantId, idempotencyKey.trim());
+            if (existing.isPresent()) {
+                return KotView.from(existing.get(), null);
+            }
+        }
 
-		// Lock table row to prevent concurrent double-booking
-		ServingTable table = servingTableRepository
-				.findByIdForUpdate(order.getTableid())
-				.orElseThrow(() -> new IllegalArgumentException("Table not found: " + order.getTableid()));
+        SessionInfo session = sessionClient.getSession(targetSessionId);
+        if (!restaurantId.equals(session.restaurantId())) {
+            throw new SecurityException("Session does not belong to this restaurant");
+        }
+        if (!"ACTIVE".equals(session.status())) {
+            throw new IllegalStateException("Ordering is closed because bill has been requested or paid");
+        }
 
-		if (!"AVAILABLE".equalsIgnoreCase(table.getStatus())) {
-			throw new IllegalStateException("Selected table is currently occupied");
-		}
+        List<UUID> itemIds = req.items().stream().map(PlaceKotItemRequest::menuItemId).distinct().toList();
+        Map<UUID, ResolvedMenuItem> resolved = menuClient.resolveItems(restaurantId, itemIds).stream()
+                .collect(Collectors.toMap(ResolvedMenuItem::id, Function.identity()));
 
-		order.setOrderdatetime(LocalDateTime.now());
-		order.setOrderstatusid(STATUS_PENDING);
+        Kot kot = new Kot();
+        kot.setRestaurantId(restaurantId);
+        kot.setTableSessionId(targetSessionId);
+        kot.setTableId(session.tableId());
+        kot.setTableCodeSnapshot(session.tableCode());
+        kot.setKotNumber(kotRepo.countByTableSessionId(targetSessionId) + 1);
+        kot.setPlacedByRole(actorRole);
+        kot.setPlacedByUserId("GUEST_TABLE".equals(actorRole) ? null : actorSubjectId);
+        kot.setStatus(KotStatus.PENDING);
+        kot.setIdempotencyKey(idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey.trim() : null);
 
-		BigDecimal total = BigDecimal.ZERO;
-		for (OrderItem item : order.getOrderItems()) {
-			if (item.getQuantity() <= 0) {
-				throw new IllegalArgumentException("Item quantity must be greater than zero");
-			}
-			BigDecimal unitPrice = orderRepository.findMenuPriceById(item.getMenuid())
-					.orElseThrow(() -> new IllegalArgumentException("Menu item not found: " + item.getMenuid()));
-			BigDecimal lineTotal = unitPrice
-					.multiply(BigDecimal.valueOf(item.getQuantity()))
-					.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal subtotal = BigDecimal.ZERO;
+        for (PlaceKotItemRequest itemReq : req.items()) {
+            ResolvedMenuItem menu = resolved.get(itemReq.menuItemId());
+            if (menu == null) {
+                throw new IllegalArgumentException("Menu item not found: " + itemReq.menuItemId());
+            }
+            BigDecimal lineTotal = menu.price()
+                    .multiply(BigDecimal.valueOf(itemReq.quantity()))
+                    .setScale(2, RoundingMode.HALF_UP);
 
-			item.setOrders(order);
-			item.setTotaldishprice(lineTotal.doubleValue());
-			total = total.add(lineTotal);
-		}
-		order.setTotalamount(total.setScale(2, RoundingMode.HALF_UP).doubleValue());
+            KotItem ki = new KotItem();
+            ki.setKot(kot);
+            ki.setMenuItemId(menu.id());
+            ki.setMenuNameSnapshot(menu.name());
+            ki.setKitchenStationId(menu.kitchenStationId());
+            ki.setUnitPriceSnapshot(menu.price());
+            ki.setQuantity(itemReq.quantity());
+            ki.setLineTotal(lineTotal);
+            ki.setNotes(itemReq.notes() != null ? itemReq.notes().trim() : null);
+            kot.getItems().add(ki);
+            subtotal = subtotal.add(lineTotal);
+        }
 
-		Orders savedOrder = orderRepository.save(order);
+        kot.setSubtotalAmount(subtotal.setScale(2, RoundingMode.HALF_UP));
+        Kot saved = kotRepo.save(kot);
+        sseHub.publish(restaurantId, targetSessionId, saved.getId(), saved.getStatus().name());
+        return KotView.from(saved, null);
+    }
 
-		table.setStatus("OCCUPIED");
-		servingTableRepository.save(table);
+    @Transactional(readOnly = true)
+    public SessionKotsResponse getSessionKots(UUID restaurantId, UUID sessionId, String actorRole, UUID tokenSessionId) {
+        if ("GUEST_TABLE".equals(actorRole) && !sessionId.equals(tokenSessionId)) {
+            throw new SecurityException("Cannot view another table's orders");
+        }
+        List<Kot> kots = kotRepo.findByRestaurantIdAndTableSessionIdOrderByKotNumberAsc(restaurantId, sessionId);
+        BigDecimal runningSubtotal = kots.stream()
+                .filter(k -> k.getStatus() != KotStatus.VOIDED)
+                .map(Kot::getSubtotalAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new SessionKotsResponse(sessionId, runningSubtotal, kots.stream().map(k -> KotView.from(k, null)).toList());
+    }
 
-		return savedOrder;
-	}
+    @Transactional(readOnly = true)
+    public List<KotView> getKitchenKots(UUID restaurantId, UUID stationFilter) {
+        return kotRepo.findByRestaurantIdOrderByCreatedAtDesc(restaurantId).stream()
+                .map(k -> KotView.from(k, stationFilter))
+                .filter(k -> !k.items().isEmpty())
+                .toList();
+    }
 
-	public List<ServingTable> getAllTables() {
-		return servingTableRepository.findAll();
-	}
+    @Transactional
+    public KotView updateKotStatus(UUID restaurantId, UUID kotId, String actorRole, KotStatus target, String reason) {
+        Kot kot = kotRepo.findById(kotId)
+                .orElseThrow(() -> new IllegalArgumentException("KOT not found"));
+        if (!restaurantId.equals(kot.getRestaurantId())) {
+            throw new SecurityException("Access denied");
+        }
+        if (kot.getStatus() == KotStatus.VOIDED || kot.getStatus() == KotStatus.DELIVERED) {
+            throw new IllegalStateException("KOT is already " + kot.getStatus());
+        }
 
-	@SuppressWarnings("unchecked")
-	public List<Map<String, Object>> getKitchenOrders() {
-		List<Object[]> rows = orderRepository.getKitchenOrders();
-		Map<Integer, Map<String, Object>> orderMap = new LinkedHashMap<>();
+        if (target == KotStatus.VOIDED) {
+            if (!"COUNTER_MANAGER".equals(actorRole)) {
+                throw new SecurityException("Only Counter Manager can void a KOT");
+            }
+            kot.setVoidReason(reason != null && !reason.isBlank() ? reason.trim() : "Voided by manager");
+        } else {
+            if ((target == KotStatus.IN_PREPARATION || target == KotStatus.READY)
+                    && !("KOT_KITCHEN".equals(actorRole) || "COUNTER_MANAGER".equals(actorRole))) {
+                throw new SecurityException("Only Kitchen or Manager can update preparation status");
+            }
+            if (target == KotStatus.DELIVERED
+                    && !("WAITER".equals(actorRole) || "COUNTER_MANAGER".equals(actorRole))) {
+                throw new SecurityException("Only Waiter or Manager can mark KOT delivered");
+            }
+            if (RANK.get(target) < RANK.get(kot.getStatus())) {
+                throw new IllegalStateException("Cannot transition KOT backwards");
+            }
+        }
 
-		for (Object[] r : rows) {
-			int orderId = ((Number) r[0]).intValue();
+        kot.setStatus(target);
+        Kot saved = kotRepo.save(kot);
+        sseHub.publish(restaurantId, saved.getTableSessionId(), saved.getId(), saved.getStatus().name());
+        return KotView.from(saved, null);
+    }
 
-			orderMap.putIfAbsent(orderId, new HashMap<>());
-			Map<String, Object> order = orderMap.get(orderId);
-
-			order.putIfAbsent("orderId", orderId);
-			order.putIfAbsent("tableId", r[1]);
-			order.putIfAbsent("status", r[2]);
-			order.putIfAbsent("totalAmount", r[5]);
-			order.putIfAbsent("orderstatusid", r[6]);
-			order.putIfAbsent("orderDateTime", r[7]);
-			order.putIfAbsent("items", new ArrayList<>());
-
-			List<Map<String, Object>> items = (List<Map<String, Object>>) order.get("items");
-
-			Map<String, Object> item = new HashMap<>();
-			item.put("menuName", r[3]);
-			item.put("quantity", r[4]);
-
-			items.add(item);
-		}
-
-		return new ArrayList<>(orderMap.values());
-	}
-
-	public List<OrderStatus> getAllOrderStatus() {
-		return orderStatusRepository.findAll();
-	}
-
-	public List<Map<String, Object>> getOrdersByUser(int userid) {
-		List<Orders> orders = orderRepository.findByUserid(userid);
-		List<Map<String, Object>> result = new ArrayList<>();
-
-		for (Orders o : orders) {
-			OrderStatus status = orderStatusRepository
-					.findById(o.getOrderstatusid())
-					.orElse(null);
-
-			Map<String, Object> map = new HashMap<>();
-			map.put("orderid", o.getOrderid());
-			map.put("tableid", o.getTableid());
-			map.put("orderdatetime", o.getOrderdatetime());
-			map.put("totalamount", o.getTotalamount());
-			map.put("orderItems", o.getOrderItems());
-			map.put("statusname", status != null ? status.getStatusname() : "PENDING");
-
-			result.add(map);
-		}
-
-		return result;
-	}
-
-	@Transactional
-	public void updateOrder(Map<String, Object> data, Integer authUserId, String authRole) {
-		int orderid = ((Number) data.get("orderid")).intValue();
-		int menuid = ((Number) data.get("menuid")).intValue();
-		int quantityChange = ((Number) data.get("quantity")).intValue();
-
-		Orders order = orderRepository.findById(orderid)
-				.orElseThrow(() -> new IllegalArgumentException("Order not found"));
-
-		if (!"Admin".equals(authRole) && authUserId != null && order.getUserid() != authUserId) {
-			throw new SecurityException("Cannot modify another user's order");
-		}
-
-		OrderStatus currentStatus = orderStatusRepository.findById(order.getOrderstatusid()).orElse(null);
-		if (currentStatus != null && NON_EDITABLE_STATUSES.contains(currentStatus.getStatusname())) {
-			throw new IllegalStateException("Order is already " + currentStatus.getStatusname() + " and cannot be modified");
-		}
-
-		BigDecimal unitPrice = orderRepository.findMenuPriceById(menuid)
-				.orElseThrow(() -> new IllegalArgumentException("Menu item not found: " + menuid));
-
-		Optional<OrderItem> optItem = orderItemRepository.findByOrders_OrderidAndMenuid(orderid, menuid);
-
-		if (optItem.isPresent()) {
-			OrderItem item = optItem.get();
-			int newQty = item.getQuantity() + quantityChange;
-
-			if (newQty <= 0) {
-				long remaining = orderItemRepository.findByOrders_Orderid(orderid).size();
-				if (remaining <= 1) {
-					throw new IllegalArgumentException("Order must contain at least one item");
-				}
-				orderItemRepository.delete(item);
-			} else {
-				BigDecimal lineTotal = unitPrice
-						.multiply(BigDecimal.valueOf(newQty))
-						.setScale(2, RoundingMode.HALF_UP);
-				item.setQuantity(newQty);
-				item.setTotaldishprice(lineTotal.doubleValue());
-				orderItemRepository.save(item);
-			}
-		} else {
-			if (quantityChange <= 0) {
-				throw new IllegalArgumentException("Quantity for new item must be positive");
-			}
-			BigDecimal lineTotal = unitPrice
-					.multiply(BigDecimal.valueOf(quantityChange))
-					.setScale(2, RoundingMode.HALF_UP);
-
-			OrderItem item = new OrderItem();
-			item.setOrders(order);
-			item.setMenuid(menuid);
-			item.setQuantity(quantityChange);
-			item.setTotaldishprice(lineTotal.doubleValue());
-			orderItemRepository.save(item);
-		}
-
-		BigDecimal total = orderItemRepository
-				.findByOrders_Orderid(orderid)
-				.stream()
-				.map(i -> BigDecimal.valueOf(i.getTotaldishprice()))
-				.reduce(BigDecimal.ZERO, BigDecimal::add)
-				.setScale(2, RoundingMode.HALF_UP);
-
-		order.setTotalamount(total.doubleValue());
-		orderRepository.save(order);
-	}
-
-	@Transactional
-	public void updateOrderStatus(int orderid, int statusid) {
-		Orders order = orderRepository.findById(orderid)
-				.orElseThrow(() -> new IllegalArgumentException("Order not found"));
-
-		OrderStatus currentStatus = orderStatusRepository.findById(order.getOrderstatusid()).orElse(null);
-		OrderStatus targetStatus = orderStatusRepository.findById(statusid)
-				.orElseThrow(() -> new IllegalArgumentException("Invalid order status: " + statusid));
-
-		int currentRank = currentStatus != null ? STATUS_RANK.getOrDefault(currentStatus.getStatusname(), 0) : 0;
-		int targetRank = STATUS_RANK.getOrDefault(targetStatus.getStatusname(), 0);
-		if (targetRank < currentRank) {
-			throw new IllegalStateException("Cannot transition order backwards from "
-					+ currentStatus.getStatusname() + " to " + targetStatus.getStatusname());
-		}
-
-		order.setOrderstatusid(statusid);
-		orderRepository.save(order);
-	}
-
-	public Orders getOrderById(int orderid) {
-		return orderRepository.findById(orderid)
-				.orElseThrow(() -> new IllegalArgumentException("Order not found"));
-	}
-
-	@Transactional
-	public void releaseTable(int orderId, Integer authUserId, String authRole) {
-		Orders order = orderRepository.findById(orderId)
-				.orElseThrow(() -> new IllegalArgumentException("Order not found"));
-
-		if ("User".equals(authRole) && authUserId != null && order.getUserid() != authUserId) {
-			throw new SecurityException("Cannot release another user's table");
-		}
-
-		ServingTable table = servingTableRepository
-				.findById(order.getTableid())
-				.orElseThrow(() -> new IllegalArgumentException("Table not found"));
-
-		table.setStatus("AVAILABLE");
-		servingTableRepository.save(table);
-	}
+    @Transactional(readOnly = true)
+    public SessionBillingSummary getSessionSummary(UUID restaurantId, UUID sessionId) {
+        List<Kot> active = kotRepo.findByRestaurantIdAndTableSessionIdOrderByKotNumberAsc(restaurantId, sessionId).stream()
+                .filter(k -> k.getStatus() != KotStatus.VOIDED)
+                .toList();
+        if (active.isEmpty()) {
+            throw new IllegalStateException("No orders have been placed in this session yet");
+        }
+        BigDecimal subtotal = active.stream().map(Kot::getSubtotalAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        boolean hasCooking = active.stream()
+                .anyMatch(k -> k.getStatus() == KotStatus.PENDING || k.getStatus() == KotStatus.IN_PREPARATION);
+        Kot first = active.get(0);
+        return new SessionBillingSummary(
+                sessionId, restaurantId, first.getTableId(), first.getTableCodeSnapshot(),
+                subtotal.setScale(2, RoundingMode.HALF_UP), active.size(), hasCooking);
+    }
 }

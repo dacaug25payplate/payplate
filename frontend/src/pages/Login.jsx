@@ -1,118 +1,160 @@
 import { useState } from "react";
 import { useDispatch } from "react-redux";
-import { setCredentials } from "../store/userSlice";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import api from "../api";
+import { setCredentials } from "../store/userSlice";
+import { ROLE_HOME, getErrorMessage } from "../lib/format";
+import toastr from "../Services/toastrService";
 
 function Login() {
-  const [data, setData] = useState({ username: "", password: "" });
-  const [usernameError, setUsernameError] = useState("");
-  const [passwordError, setPasswordError] = useState("");
+  const [form, setForm] = useState({ username: "", password: "" });
+  const [qrInput, setQrInput] = useState("");
+  const [formError, setFormError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    setFormError("");
+    if (!form.username.trim() || !form.password) {
+      setFormError("Please enter both username and password.");
+      return;
+    }
 
+    setSubmitting(true);
     try {
-      const res = await api.post("/api/user/login", data);
+      const res = await api.post("/api/v1/auth/login", {
+        username: form.username.trim(),
+        password: form.password
+      });
       const { token, user } = res.data;
-
       dispatch(setCredentials({ token, user }));
-
-      const roleId = user?.role?.roleid;
-      if (roleId === 1) navigate("/admin");
-      else if (roleId === 2) navigate("/user");
-      else if (roleId === 3) navigate("/waiter");
-      else if (roleId === 4) navigate("/cook");
+      toastr.success(`Welcome, ${user.fullName || user.username}!`);
+      navigate(ROLE_HOME[user.role] || "/login", { replace: true });
     } catch (err) {
-      if (err.response && err.response.data) {
-        if (err.response.data === "User not found") {
-          setUsernameError("User not found");
-        } else if (err.response.data === "Wrong password") {
-          setPasswordError("Wrong password");
-        } else {
-          setPasswordError("Login failed. Try again.");
-        }
-      } else {
-        setPasswordError("Something went wrong. Try again.");
-      }
+      setFormError(getErrorMessage(err, "Invalid username or password."));
+    } finally {
+      setSubmitting(false);
     }
   };
 
+  const handleQrJump = (e) => {
+    e.preventDefault();
+    const raw = qrInput.trim();
+    if (!raw) return;
+    const match = raw.match(/\/d\/([^/?#]+)/);
+    const token = match ? match[1] : raw;
+    navigate(`/d/${encodeURIComponent(token)}`);
+  };
+
   return (
-    <div className="container">
-      <div className="row justify-content-center align-items-center min-vh-100">
-        <div className="col-md-4">
-          <div className="card shadow p-4">
+    <div className="container my-auto py-3">
+      <div className="row justify-content-center g-4 align-items-center">
+        <div className="col-12 col-sm-10 col-md-7 col-lg-5 col-xl-4">
+          <div className="pp-card p-4 shadow-sm">
+            <div className="text-center mb-4">
+              <div
+                className="pp-brand-mark mx-auto mb-3"
+                style={{ width: "48px", height: "48px", fontSize: "1.35rem" }}
+                aria-hidden="true"
+              >
+                <i className="bi bi-shop-window" />
+              </div>
+              <h1 className="h4 fw-bold mb-1">PayPlate Staff &amp; Admin</h1>
+              <p className="text-muted small mb-0">
+                Sign in for Platform Admin, Counter Manager, Waiter, or KOT Kitchen
+              </p>
+            </div>
 
-            <h3 className="text-center mb-4">Login</h3>
+            {formError && (
+              <div className="alert alert-danger py-2 small" role="alert">
+                {formError}
+              </div>
+            )}
 
-            <form onSubmit={handleLogin}>
-
-              {/* Username */}
+            <form onSubmit={handleLogin} noValidate>
               <div className="mb-3">
-                <label className="form-label">Username</label>
-                <input
-                  className="form-control"
-                  value={data.username}
-                  onChange={(e) => {
-                    setData({ ...data, username: e.target.value });
-                    setUsernameError("");
-                  }}
-                  required
-                />
-                {usernameError && (
-                  <small className="text-danger">{usernameError}</small>
-                )}
-              </div>
-
-              {/* Password */}
-              <div className="mb-2">
-                <label className="form-label">Password</label>
-                <input
-                  type={showPassword ? "text" : "password"}
-                  className="form-control"
-                  value={data.password}
-                  onChange={(e) => {
-                    setData({ ...data, password: e.target.value });
-                    setPasswordError("");
-                  }}
-                  required
-                />
-                {passwordError && (
-                  <small className="text-danger">{passwordError}</small>
-                )}
-              </div>
-
-              {/* Show Password Checkbox */}
-              <div className="form-check mb-3">
-                <input
-                  className="form-check-input"
-                  type="checkbox"
-                  id="showPassword"
-                  checked={showPassword}
-                  onChange={() => setShowPassword(!showPassword)}
-                />
-                <label className="form-check-label small" htmlFor="showPassword">
-                  Show Password
+                <label htmlFor="login-username" className="form-label">
+                  Username
                 </label>
+                <input
+                  id="login-username"
+                  type="text"
+                  autoComplete="username"
+                  placeholder="Enter your staff or admin username"
+                  className="form-control"
+                  value={form.username}
+                  onChange={(e) => {
+                    setForm({ ...form, username: e.target.value });
+                    setFormError("");
+                  }}
+                  required
+                />
               </div>
 
-              <button className="btn btn-success w-100">
-                Login
+              <div className="mb-3">
+                <label htmlFor="login-password" className="form-label">
+                  Password
+                </label>
+                <div className="input-group">
+                  <input
+                    id="login-password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    placeholder="Enter your password"
+                    className="form-control"
+                    value={form.password}
+                    onChange={(e) => {
+                      setForm({ ...form, password: e.target.value });
+                      setFormError("");
+                    }}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                  >
+                    <i className={`bi ${showPassword ? "bi-eye-slash" : "bi-eye"}`} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <button type="submit" className="btn pp-btn-primary w-100 mt-2" disabled={submitting}>
+                {submitting ? (
+                  <>
+                    <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
+                    Signing in...
+                  </>
+                ) : (
+                  "Sign In"
+                )}
               </button>
             </form>
 
-            <div className="text-center mt-3">
-              <Link to="/forgetpassword">Forgot Password?</Link>
+            <div className="mt-4 pt-3 border-top">
+              <div className="small fw-semibold text-secondary mb-2">
+                <i className="bi bi-qr-code-scan me-1" aria-hidden="true" />
+                Dining at a table? No login required
+              </div>
+              <form onSubmit={handleQrJump} className="input-group input-group-sm">
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="Paste table QR code or /d/... link"
+                  aria-label="Table QR code"
+                  value={qrInput}
+                  onChange={(e) => setQrInput(e.target.value)}
+                />
+                <button type="submit" className="btn btn-outline-secondary">
+                  Open Table
+                </button>
+              </form>
             </div>
-            <div className="text-center mt-2 small text-muted">
-              New customer? <Link to="/register">Create an account</Link>
-            </div>
-
           </div>
         </div>
       </div>

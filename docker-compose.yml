@@ -2,14 +2,18 @@ services:
   mysql:
     image: mysql:8.4
     container_name: payplate-mysql
+    command:
+      - --innodb-buffer-pool-size=512M
+      - --max-connections=120
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-payplate_root}
-      MYSQL_DATABASE: ${DB_NAME:-payplate_db}
+      DB_SERVICE_PASSWORD: ${DB_SERVICE_PASSWORD:-payplate_root}
     ports:
-      - "3306:3306"
+      - "${DB_HOST_PORT:-3306}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./Database/payplate_db.sql:/docker-entrypoint-initdb.d/01-payplate.sql:ro
+      - ./Database/init:/docker-entrypoint-initdb.d:ro
+    mem_limit: 768m
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -p$$MYSQL_ROOT_PASSWORD"]
       interval: 10s
@@ -19,10 +23,14 @@ services:
   discovery-server:
     build: ./backend/DiscoveryServer
     container_name: payplate-discovery
+    profiles: ["eureka"]
     ports:
       - "8761:8761"
+    mem_limit: 256m
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx160m"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8761/eureka/apps >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8761/actuator/health >/dev/null || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -31,15 +39,24 @@ services:
     build: ./backend/APIGateway
     container_name: payplate-gateway
     depends_on:
-      discovery-server:
+      authentication-service:
+        condition: service_healthy
+      restaurant-service:
         condition: service_healthy
     environment:
-      EUREKA_URI: http://discovery-server:8761/eureka
-      EUREKA_PREFER_IP: "true"
+      SPRING_PROFILES_ACTIVE: docker
       JWT_SECRET: ${JWT_SECRET:-payplate-dev-jwt-secret-key-must-be-at-least-32-bytes}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-payplate-internal-service-secret-32b}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,https://payplate.com}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx256m"
     ports:
       - "8080:8080"
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
 
   authentication-service:
     build: ./backend/Authentication
@@ -47,19 +64,54 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-      discovery-server:
-        condition: service_healthy
     environment:
+      SPRING_PROFILES_ACTIVE: docker
       DB_HOST: mysql
       DB_PORT: 3306
-      DB_NAME: ${DB_NAME:-payplate_db}
-      DB_USERNAME: root
-      DB_PASSWORD: ${DB_PASSWORD:-payplate_root}
-      EUREKA_URI: http://discovery-server:8761/eureka
-      EUREKA_PREFER_IP: "true"
+      AUTH_DB_NAME: ${AUTH_DB_NAME:-auth_db}
+      AUTH_DB_USER: ${AUTH_DB_USER:-auth_user}
+      DB_PASSWORD: ${DB_SERVICE_PASSWORD:-payplate_root}
       JWT_SECRET: ${JWT_SECRET:-payplate-dev-jwt-secret-key-must-be-at-least-32-bytes}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-payplate-internal-service-secret-32b}
+      SYSTEM_ADMIN_USERNAME: ${SYSTEM_ADMIN_USERNAME:-sysadmin}
+      SYSTEM_ADMIN_PASSWORD: ${SYSTEM_ADMIN_PASSWORD:-SysAdmin@123}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx256m"
     ports:
       - "8081:8081"
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+
+  restaurant-service:
+    build: ./backend/RestaurantService
+    container_name: payplate-restaurant
+    depends_on:
+      mysql:
+        condition: service_healthy
+      authentication-service:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_HOST: mysql
+      DB_PORT: 3306
+      RESTAURANT_DB_NAME: ${RESTAURANT_DB_NAME:-restaurant_db}
+      RESTAURANT_DB_USER: ${RESTAURANT_DB_USER:-restaurant_user}
+      DB_PASSWORD: ${DB_SERVICE_PASSWORD:-payplate_root}
+      JWT_SECRET: ${JWT_SECRET:-payplate-dev-jwt-secret-key-must-be-at-least-32-bytes}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-payplate-internal-service-secret-32b}
+      AUTH_SERVICE_URL: http://authentication-service:8081
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx256m"
+    ports:
+      - "8084:8084"
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/actuator/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
 
   menu-service:
     build: ./backend/MenuService
@@ -67,22 +119,27 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-      discovery-server:
-        condition: service_healthy
     environment:
+      SPRING_PROFILES_ACTIVE: docker
       DB_HOST: mysql
       DB_PORT: 3306
-      DB_NAME: ${DB_NAME:-payplate_db}
-      DB_USERNAME: root
-      DB_PASSWORD: ${DB_PASSWORD:-payplate_root}
-      EUREKA_URI: http://discovery-server:8761/eureka
-      EUREKA_PREFER_IP: "true"
+      MENU_DB_NAME: ${MENU_DB_NAME:-menu_db}
+      MENU_DB_USER: ${MENU_DB_USER:-menu_user}
+      DB_PASSWORD: ${DB_SERVICE_PASSWORD:-payplate_root}
       MENU_UPLOAD_DIR: /app/uploads/menu
       JWT_SECRET: ${JWT_SECRET:-payplate-dev-jwt-secret-key-must-be-at-least-32-bytes}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-payplate-internal-service-secret-32b}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx256m"
     volumes:
       - menu_uploads:/app/uploads/menu
     ports:
       - "8082:8082"
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
 
   order-service:
     build: ./backend/OrderService
@@ -90,19 +147,30 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-      discovery-server:
+      restaurant-service:
+        condition: service_healthy
+      menu-service:
         condition: service_healthy
     environment:
+      SPRING_PROFILES_ACTIVE: docker
       DB_HOST: mysql
       DB_PORT: 3306
-      DB_NAME: ${DB_NAME:-payplate_db}
-      DB_USERNAME: root
-      DB_PASSWORD: ${DB_PASSWORD:-payplate_root}
-      EUREKA_URI: http://discovery-server:8761/eureka
-      EUREKA_PREFER_IP: "true"
+      ORDER_DB_NAME: ${ORDER_DB_NAME:-order_db}
+      ORDER_DB_USER: ${ORDER_DB_USER:-order_user}
+      DB_PASSWORD: ${DB_SERVICE_PASSWORD:-payplate_root}
       JWT_SECRET: ${JWT_SECRET:-payplate-dev-jwt-secret-key-must-be-at-least-32-bytes}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-payplate-internal-service-secret-32b}
+      MENU_SERVICE_URL: http://menu-service:8082
+      RESTAURANT_SERVICE_URL: http://restaurant-service:8084
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx320m"
     ports:
       - "8083:8083"
+    mem_limit: 448m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
 
   billing-service:
     build: ./backend/BillingService
@@ -110,28 +178,57 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-      discovery-server:
+      order-service:
+        condition: service_healthy
+      restaurant-service:
         condition: service_healthy
     environment:
-      ConnectionStrings__BillingDb: server=mysql;port=3306;database=${DB_NAME:-payplate_db};user=root;password=${DB_PASSWORD:-payplate_root}
+      ASPNETCORE_ENVIRONMENT: Docker
+      ConnectionStrings__BillingDb: server=mysql;port=3306;database=${BILLING_DB_NAME:-billing_db};user=${BILLING_DB_USER:-billing_user};password=${DB_SERVICE_PASSWORD:-payplate_root}
       JWT_SECRET: ${JWT_SECRET:-payplate-dev-jwt-secret-key-must-be-at-least-32-bytes}
-      Eureka__Client__ServiceUrl: http://discovery-server:8761/eureka/
-      Eureka__Instance__HostName: billing-service
-      Eureka__Instance__Port: 5290
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-payplate-internal-service-secret-32b}
+      Services__OrderServiceUrl: http://order-service:8083
+      Services__RestaurantServiceUrl: http://restaurant-service:8084
+      Eureka__Client__Enabled: "false"
+      DOTNET_GCHeapHardLimit: "0x0C000000"
     ports:
       - "5290:5290"
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5290/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
 
   frontend:
     build:
       context: ./frontend
       args:
-        VITE_API_BASE_URL: http://localhost:8080
+        VITE_API_BASE_URL: ""
     container_name: payplate-frontend
     depends_on:
       - api-gateway
     ports:
       - "5173:80"
+    mem_limit: 96m
+
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: payplate-proxy
+    depends_on:
+      - frontend
+      - api-gateway
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 96m
 
 volumes:
   mysql_data:
   menu_uploads:
+  caddy_data:
+  caddy_config:

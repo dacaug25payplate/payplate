@@ -1,19 +1,12 @@
-﻿using System;
-using System.Collections.Generic;
-
 namespace BillingService.Models;
 
-public partial class Discount
+public class Discount
 {
-    public int Discountid { get; set; }
-
-    public double MinAmt { get; set; }
-
-    public double Discount1 { get; set; }
-
-    public DateTime? Startdatetime { get; set; }
-
-    public DateTime? Enddatetime { get; set; }
-
-    public virtual ICollection<Bill> Bills { get; set; } = new List<Bill>();
+    public Guid Id { get; set; }
+    public Guid RestaurantId { get; set; }
+    public decimal MinAmount { get; set; }
+    public decimal DiscountPercent { get; set; }
+    public DateTimeOffset? StartDateTime { get; set; }
+    public DateTimeOffset? EndDateTime { get; set; }
+    public bool IsActive { get; set; } = true;
 }

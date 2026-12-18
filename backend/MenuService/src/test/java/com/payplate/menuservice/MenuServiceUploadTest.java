@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -18,7 +21,8 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.payplate.menuservice.entities.Category;
-import com.payplate.menuservice.entities.Menu;
+import com.payplate.menuservice.entities.DietaryType;
+import com.payplate.menuservice.entities.MenuItem;
 import com.payplate.menuservice.entities.SubCategory;
 import com.payplate.menuservice.repositories.CategoryRepository;
 import com.payplate.menuservice.repositories.MenuRepository;
@@ -28,14 +32,9 @@ import com.payplate.menuservice.services.MenuService;
 @ExtendWith(MockitoExtension.class)
 class MenuServiceUploadTest {
 
-    @Mock
-    private CategoryRepository categoryRepository;
-
-    @Mock
-    private SubCategoryRepository subCategoryRepository;
-
-    @Mock
-    private MenuRepository menuRepository;
+    @Mock private CategoryRepository categoryRepository;
+    @Mock private SubCategoryRepository subCategoryRepository;
+    @Mock private MenuRepository menuRepository;
 
     @InjectMocks
     private MenuService menuService;
@@ -44,47 +43,57 @@ class MenuServiceUploadTest {
     Path tempDir;
 
     @Test
-    void createMenuSanitizesFilenameAndStoresInUploadDir() throws Exception {
+    void createItemSanitizesFilenameAndStoresInUploadDir() throws Exception {
         ReflectionTestUtils.setField(menuService, "uploadDir", tempDir.toString());
+        UUID restId = UUID.randomUUID();
+        UUID catId = UUID.randomUUID();
+        UUID subId = UUID.randomUUID();
 
         Category cat = new Category();
-        cat.setCategoryid(1);
-        SubCategory sub = new SubCategory();
-        sub.setSubcategoryid(1);
+        cat.setId(catId);
+        cat.setRestaurantId(restId);
+        cat.setName("Veg");
 
-        when(categoryRepository.findById(1)).thenReturn(Optional.of(cat));
-        when(subCategoryRepository.findById(1)).thenReturn(Optional.of(sub));
-        when(menuRepository.save(any(Menu.class))).thenAnswer(inv -> inv.getArgument(0));
+        SubCategory sub = new SubCategory();
+        sub.setId(subId);
+        sub.setRestaurantId(restId);
+        sub.setName("Starter");
+
+        when(categoryRepository.findById(catId)).thenReturn(Optional.of(cat));
+        when(subCategoryRepository.findById(subId)).thenReturn(Optional.of(sub));
+        when(menuRepository.save(any(MenuItem.class))).thenAnswer(inv -> {
+            MenuItem m = inv.getArgument(0);
+            m.setId(UUID.randomUUID());
+            return m;
+        });
 
         MockMultipartFile file = new MockMultipartFile(
-                "image",
-                "../../evil path/Paneer Tikka.png",
-                "image/png",
-                new byte[] {1, 2, 3});
+                "image", "../../evil path/Paneer Tikka.png", "image/png", new byte[] {1, 2, 3});
 
-        Menu saved = menuService.createMenu("Paneer Tikka", "Grilled paneer", 250.0, 1, 1, file);
+        var saved = menuService.createItem(
+                restId, "Paneer Tikka", "Grilled paneer", new BigDecimal("250.00"),
+                catId, subId, null, DietaryType.VEG, 15, file);
 
-        assertTrue(saved.getImageUrl().startsWith("/images/menu/"));
-        assertFalse(saved.getImageUrl().contains(".."));
+        assertTrue(saved.imageUrl().startsWith("/images/menu/"));
+        assertFalse(saved.imageUrl().contains(".."));
         assertEquals(1L, Files.list(tempDir).count());
     }
 
     @Test
-    void createMenuRejectsUnsupportedExtension() {
-        ReflectionTestUtils.setField(menuService, "uploadDir", tempDir.toString());
+    void resolveItemsRejectsOutOfStockOrForeignItems() {
+        UUID restId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID();
 
-        Category cat = new Category();
-        SubCategory sub = new SubCategory();
-        when(categoryRepository.findById(1)).thenReturn(Optional.of(cat));
-        when(subCategoryRepository.findById(1)).thenReturn(Optional.of(sub));
+        MenuItem unavailable = new MenuItem();
+        unavailable.setId(itemId);
+        unavailable.setRestaurantId(restId);
+        unavailable.setName("Sold Out Dish");
+        unavailable.setPrice(new BigDecimal("180.00"));
+        unavailable.setAvailable(false);
 
-        MockMultipartFile badFile = new MockMultipartFile(
-                "image",
-                "script.sh",
-                "text/plain",
-                "echo hi".getBytes());
+        when(menuRepository.findByRestaurantIdAndIdIn(restId, List.of(itemId))).thenReturn(List.of(unavailable));
 
-        assertThrows(IllegalArgumentException.class,
-                () -> menuService.createMenu("Bad Dish", "desc", 100.0, 1, 1, badFile));
+        assertThrows(IllegalStateException.class,
+                () -> menuService.resolveAvailableItems(restId, List.of(itemId)));
     }
 }

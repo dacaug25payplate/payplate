@@ -1,66 +1,42 @@
 using System.Security.Claims;
-using BillingService.Models;
 using BillingService.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
-namespace BillingService.Controllers
+namespace BillingService.Controllers;
+
+public record SubmitFeedbackRequest(int Rating, string? Comments);
+
+[ApiController]
+[Authorize]
+public class FeedbackController : ControllerBase
 {
-    [ApiController]
-    [Route("api/feedbacks")]
-    [Authorize]
-    public class FeedbackController : ControllerBase
+    private readonly FeedbackService _feedbacks;
+
+    public FeedbackController(FeedbackService feedbacks) => _feedbacks = feedbacks;
+
+    [HttpGet("api/v1/feedbacks/manage")]
+    [Authorize(Roles = "COUNTER_MANAGER")]
+    public async Task<IActionResult> GetAll()
     {
-        private readonly FeedbackService _feedbackService;
+        var restaurantId = Guid.Parse(User.FindFirstValue("restaurantId")!);
+        return Ok(await _feedbacks.GetAllAsync(restaurantId));
+    }
 
-        public FeedbackController(FeedbackService feedbackService)
+    [HttpPost("api/v1/public/feedbacks")]
+    [Authorize(Roles = "GUEST_TABLE")]
+    public async Task<IActionResult> Submit([FromBody] SubmitFeedbackRequest req)
+    {
+        var restaurantId = Guid.Parse(User.FindFirstValue("restaurantId")!);
+        if (!Guid.TryParse(User.FindFirstValue("tableSessionId"), out var sessionId))
+            return Forbid();
+        string tableCode = User.FindFirstValue("tableCode") ?? "Table";
+
+        try
         {
-            _feedbackService = feedbackService;
+            return Ok(await _feedbacks.SubmitAsync(restaurantId, sessionId, tableCode, req.Rating, req.Comments));
         }
-
-        [HttpGet]
-        [Authorize(Roles = "Admin")]
-        public IActionResult GetAllFeedbacks()
-        {
-            return Ok(_feedbackService.GetAllFeedbacks());
-        }
-
-        [HttpPost]
-        [Authorize(Roles = "User")]
-        public IActionResult SubmitFeedback([FromBody] Feedback feedback)
-        {
-            string? idClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (int.TryParse(idClaim, out int tokenUserId))
-            {
-                feedback.Userid = tokenUserId;
-            }
-
-            if (feedback.Userid <= 0 || feedback.Orderid <= 0)
-            {
-                return BadRequest("Invalid user or order");
-            }
-
-            try
-            {
-                var saved = _feedbackService.AddFeedback(feedback);
-                return Ok(saved);
-            }
-            catch (ArgumentException ex)
-            {
-                return BadRequest(ex.Message);
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(ex.Message);
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return StatusCode(403, ex.Message);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Conflict(ex.Message);
-            }
-        }
+        catch (ArgumentException ex) { return BadRequest(new { detail = ex.Message }); }
+        catch (InvalidOperationException ex) { return Conflict(new { detail = ex.Message }); }
     }
 }

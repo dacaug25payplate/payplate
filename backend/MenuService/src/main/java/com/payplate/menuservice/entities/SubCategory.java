@@ -1,50 +1,46 @@
 package com.payplate.menuservice.entities;
 
+import java.util.UUID;
+
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 
 @Entity
-@Table(name="subcategory")
+@Table(
+    name = "subcategories",
+    indexes = @Index(name = "idx_subcat_restaurant", columnList = "restaurant_id"),
+    uniqueConstraints = @UniqueConstraint(name = "uk_subcat_rest_name", columnNames = {"restaurant_id", "name"})
+)
 public class SubCategory {
-	
-	@Id
-	@GeneratedValue(strategy = GenerationType.IDENTITY)
-	@Column(name="subcategoryid")
-	private int subcategoryid;
-	
-	@Column(name="subcategoryname")
-	private String subcategoryname;
 
-	public int getSubcategoryid() {
-		return subcategoryid;
-	}
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 36)
+    private UUID id;
 
-	public void setSubcategoryid(int subcategoryid) {
-		this.subcategoryid = subcategoryid;
-	}
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "restaurant_id", nullable = false, length = 36)
+    private UUID restaurantId;
 
-	public String getSubcategoryname() {
-		return subcategoryname;
-	}
+    @Column(nullable = false, length = 80)
+    private String name;
 
-	public void setSubcategoryname(String subcategoryname) {
-		this.subcategoryname = subcategoryname;
-	}
+    public UUID getId() { return id; }
+    public void setId(UUID id) { this.id = id; }
 
-	public SubCategory(int subcategoryid, String subcategoryname) {
-		super();
-		this.subcategoryid = subcategoryid;
-		this.subcategoryname = subcategoryname;
-	}
+    public UUID getRestaurantId() { return restaurantId; }
+    public void setRestaurantId(UUID restaurantId) { this.restaurantId = restaurantId; }
 
-	public SubCategory() {
-		super();
-		// TODO Auto-generated constructor stub
-	}
-	
-	
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
 }

@@ -1,23 +1,26 @@
-import { Outlet } from "react-router-dom";
+import { useCallback } from "react";
+import { useSelector } from "react-redux";
+import DashboardLayout from "../../components/DashboardLayout";
+import { useKotStream } from "../../hooks/useKotStream";
 
-import Footer from "../waiter/WaiterLayout/footer";
-import Header from "../waiter/WaiterLayout/header";
-import SideNav from "../waiter/WaiterLayout/sidenavbar";
+const WAITER_NAV = [
+  { to: "/waiter/floor", label: "Floor & Tables", icon: "bi-grid-3x3-gap" },
+  { to: "/waiter/menu", label: "Menu Reference", icon: "bi-book" }
+];
 
 function WaiterDashboard() {
+  const token = useSelector((s) => s.user.token);
+  const noop = useCallback(() => {}, []);
+  const liveConnected = useKotStream(token, noop);
+
   return (
-    <div className="d-flex flex-column vh-100">
-      <Header />
-
-      <div className="d-flex flex-grow-1">
-        <SideNav />
-        <main className="flex-grow-1 p-4 bg-light">
-          <Outlet />
-        </main>
-      </div>
-
-      <Footer />
-    </div>
+    <DashboardLayout
+      roleLabel="Waiter"
+      homePath="/waiter/floor"
+      profilePath="/waiter/userprofile"
+      navItems={WAITER_NAV}
+      liveConnected={liveConnected}
+    />
   );
 }
 

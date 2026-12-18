@@ -1,25 +1,22 @@
-﻿using System;
-using System.Collections.Generic;
-
 namespace BillingService.Models;
 
-public partial class Bill
+public class Bill
 {
-    public int Billid { get; set; }
-
-    public int Orderid { get; set; }
-
-    public DateTime Generateddate { get; set; }
-
-    public double Billamount { get; set; }
-
-    public double Tax { get; set; }
-
-    public int? Discountid { get; set; }
-
-    public double Netamount { get; set; }
-
-    public string Paymentstatus { get; set; } = null!;
-
-    public virtual Discount? Discount { get; set; }
+    public Guid Id { get; set; }
+    public Guid RestaurantId { get; set; }
+    public Guid TableSessionId { get; set; }
+    public string TableCode { get; set; } = string.Empty;
+    public string BillNumber { get; set; } = string.Empty;
+    public decimal SubtotalAmount { get; set; }
+    public decimal TaxRate { get; set; }
+    public decimal TaxAmount { get; set; }
+    public Guid? DiscountId { get; set; }
+    public decimal DiscountAmount { get; set; }
+    public decimal NetAmount { get; set; }
+    public string PaymentMode { get; set; } = "UNDECIDED";
+    public string PaymentStatus { get; set; } = "UNPAID";
+    public string? PaymentMethod { get; set; }
+    public DateTimeOffset GeneratedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? PaidAt { get; set; }
+    public Discount? Discount { get; set; }
 }

@@ -5,8 +5,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import java.util.Optional;
+import java.util.UUID;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -16,14 +16,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-import com.payplate.authentication.Entity.Question;
-import com.payplate.authentication.Entity.Role;
+import com.payplate.authentication.Entity.RoleType;
 import com.payplate.authentication.Entity.User;
-import com.payplate.authentication.dto.LoginResponseDto;
-import com.payplate.authentication.dto.UserResponseDto;
-import com.payplate.authentication.dto.VerifyAnswerResponseDto;
-import com.payplate.authentication.repository.QuestionRepository;
-import com.payplate.authentication.repository.RoleRepository;
+import com.payplate.authentication.dto.AuthDtos.CreateRestaurantAdminRequest;
+import com.payplate.authentication.dto.AuthDtos.CreateStaffRequest;
+import com.payplate.authentication.dto.AuthDtos.LoginResponse;
+import com.payplate.authentication.dto.AuthDtos.UserView;
 import com.payplate.authentication.repository.UserRepository;
 import com.payplate.authentication.security.JwtService;
 import com.payplate.authentication.service.UserService;
@@ -34,129 +32,87 @@ class UserServiceSecurityTest {
     @Mock
     private UserRepository userRepository;
 
-    @Mock
-    private RoleRepository roleRepository;
-
-    @Mock
-    private QuestionRepository questionRepository;
-
     @Spy
     private PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     @Spy
-    private JwtService jwtService = new JwtService(
-            "test-jwt-secret-key-at-least-32-bytes-long",
-            3600000L,
-            600000L);
+    private JwtService jwtService = new JwtService("test-jwt-secret-key-at-least-32-bytes-long", 3600000L);
 
     @InjectMocks
     private UserService userService;
 
-    private Role userRole;
-    private Role waiterRole;
-    private Question question;
-
-    @BeforeEach
-    void setUp() {
-        userRole = new Role();
-        userRole.setRoleid(2);
-        userRole.setRolename("User");
-
-        waiterRole = new Role();
-        waiterRole.setRoleid(3);
-        waiterRole.setRolename("Waiter");
-
-        question = new Question();
-        question.setQuestionid(1);
-        question.setQuestion("What is your pet name?");
-    }
-
     @Test
-    void registerCustomerForcesUserRoleAndHashesPasswordAndAnswer() {
-        Role attemptedAdmin = new Role();
-        attemptedAdmin.setRoleid(1);
+    void createStaffRejectsNonStaffRolesAndEnforcesTenantScope() {
+        UUID restId = UUID.randomUUID();
+        var req = new CreateStaffRequest("rogue", "Rogue Admin", "Pass@123", "9999999999", RoleType.SYSTEM_ADMIN, null);
 
-        User input = new User();
-        input.setUsername("alice");
-        input.setPassword("Alice@123");
-        input.setMobileno("9999999999");
-        input.setAnswer("Moti");
-        input.setAddress("Pune");
-        input.setRole(attemptedAdmin);
-        input.setQuestion(question);
-
-        when(roleRepository.findById(2)).thenReturn(Optional.of(userRole));
-        when(questionRepository.findById(1)).thenReturn(Optional.of(question));
-        when(userRepository.existsByUsername("alice")).thenReturn(false);
-        when(userRepository.existsByMobileno("9999999999")).thenReturn(false);
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
-            User u = inv.getArgument(0);
-            u.setUserid(10);
-            return u;
-        });
-
-        UserResponseDto result = userService.registerCustomer(input);
-
-        assertEquals(2, result.getRole().getRoleid());
-        assertEquals("User", result.getRole().getRolename());
-        assertTrue(passwordEncoder.matches("Alice@123", input.getPassword()));
-        assertTrue(passwordEncoder.matches("moti", input.getAnswer()));
-    }
-
-    @Test
-    void registerStaffRejectsAdminRole() {
-        Role adminRole = new Role();
-        adminRole.setRoleid(1);
-
-        User input = new User();
-        input.setUsername("rogue");
-        input.setPassword("Rogue@123");
-        input.setRole(adminRole);
-
-        assertThrows(IllegalArgumentException.class, () -> userService.registerStaff(input));
+        assertThrows(IllegalArgumentException.class, () -> userService.createStaff(restId, req));
         verify(userRepository, never()).save(any());
     }
 
     @Test
-    void loginUpgradesLegacyPlaintextPasswordAndReturnsJwt() {
-        User stored = new User();
-        stored.setUserid(4);
-        stored.setUsername("sujit");
-        stored.setPassword("Sujit@123");
-        stored.setRole(userRole);
+    void createRestaurantAdminCreatesCounterManagerBoundToRestaurant() {
+        UUID restId = UUID.randomUUID();
+        when(userRepository.existsByUsername("mgr1")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setId(UUID.randomUUID());
+            return u;
+        });
 
-        when(userRepository.findByUsername("sujit")).thenReturn(Optional.of(stored));
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        UserView view = userService.createRestaurantAdmin(
+                new CreateRestaurantAdminRequest(restId, "mgr1", "Hotel Manager", "Pass@123", "9876543210"));
 
-        LoginResponseDto response = userService.login("sujit", "Sujit@123");
-
-        assertNotNull(response.getToken());
-        assertEquals("sujit", jwtService.parseAuthToken(response.getToken()).getSubject());
-        assertTrue(stored.getPassword().startsWith("$2"));
-        assertTrue(passwordEncoder.matches("Sujit@123", stored.getPassword()));
+        assertEquals(RoleType.COUNTER_MANAGER, view.role());
+        assertEquals(restId, view.restaurantId());
     }
 
     @Test
-    void verifyAnswerIssuesResetTokenAndUpdateRequiresIt() {
-        User stored = new User();
-        stored.setUserid(5);
-        stored.setUsername("bob");
-        stored.setPassword(passwordEncoder.encode("Old@123"));
-        stored.setAnswer(passwordEncoder.encode("pune"));
-        stored.setRole(waiterRole);
+    void loginReturnsJwtWithRestaurantAndStationClaims() {
+        UUID userId = UUID.randomUUID();
+        UUID restId = UUID.randomUUID();
+        UUID stationId = UUID.randomUUID();
 
-        when(userRepository.findByUsername("bob")).thenReturn(Optional.of(stored));
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        User cook = new User();
+        cook.setId(userId);
+        cook.setRestaurantId(restId);
+        cook.setKitchenStationId(stationId);
+        cook.setUsername("cook_tandoor");
+        cook.setFullName("Chef Ravi");
+        cook.setPasswordHash(passwordEncoder.encode("Cook@123"));
+        cook.setRole(RoleType.KOT_KITCHEN);
+        cook.setActive(true);
 
-        VerifyAnswerResponseDto verified = userService.verifyAnswer("bob", "Pune");
-        assertTrue(verified.isVerified());
-        assertNotNull(verified.getResetToken());
+        when(userRepository.findByUsername("cook_tandoor")).thenReturn(Optional.of(cook));
 
-        assertThrows(SecurityException.class,
-                () -> userService.updatePassword("bob", "New@123", "bad-token", null));
+        LoginResponse res = userService.login("cook_tandoor", "Cook@123");
+        var claims = jwtService.parseAuthToken(res.token());
 
-        boolean updated = userService.updatePassword("bob", "New@123", verified.getResetToken(), null);
-        assertTrue(updated);
-        assertTrue(passwordEncoder.matches("New@123", stored.getPassword()));
+        assertEquals(userId.toString(), claims.getSubject());
+        assertEquals(restId.toString(), claims.get("restaurantId", String.class));
+        assertEquals(stationId.toString(), claims.get("kitchenStationId", String.class));
+        assertEquals("KOT_KITCHEN", claims.get("role", String.class));
+    }
+
+    @Test
+    void suspendedUserCannotLoginAndCrossTenantStaffMutationIsBlocked() {
+        UUID restA = UUID.randomUUID();
+        UUID restB = UUID.randomUUID();
+        UUID staffId = UUID.randomUUID();
+
+        User waiter = new User();
+        waiter.setId(staffId);
+        waiter.setRestaurantId(restA);
+        waiter.setUsername("waiter_a");
+        waiter.setFullName("Waiter A");
+        waiter.setPasswordHash(passwordEncoder.encode("Waiter@123"));
+        waiter.setRole(RoleType.WAITER);
+        waiter.setActive(false);
+
+        when(userRepository.findByUsername("waiter_a")).thenReturn(Optional.of(waiter));
+        when(userRepository.findById(staffId)).thenReturn(Optional.of(waiter));
+
+        assertThrows(SecurityException.class, () -> userService.login("waiter_a", "Waiter@123"));
+        assertThrows(SecurityException.class, () -> userService.setStaffActive(restB, staffId, true));
     }
 }

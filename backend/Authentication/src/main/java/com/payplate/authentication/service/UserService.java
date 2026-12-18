@@ -1,215 +1,166 @@
 package com.payplate.authentication.service;
 
 import java.util.List;
-import java.util.Locale;
+import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import com.payplate.authentication.Entity.Question;
-import com.payplate.authentication.Entity.Role;
+import com.payplate.authentication.Entity.RoleType;
 import com.payplate.authentication.Entity.User;
-import com.payplate.authentication.dto.LoginResponseDto;
-import com.payplate.authentication.dto.UserResponseDto;
-import com.payplate.authentication.dto.VerifyAnswerResponseDto;
-import com.payplate.authentication.repository.QuestionRepository;
-import com.payplate.authentication.repository.RoleRepository;
+import com.payplate.authentication.dto.AuthDtos.CreateRestaurantAdminRequest;
+import com.payplate.authentication.dto.AuthDtos.CreateStaffRequest;
+import com.payplate.authentication.dto.AuthDtos.LoginResponse;
+import com.payplate.authentication.dto.AuthDtos.UserView;
 import com.payplate.authentication.repository.UserRepository;
 import com.payplate.authentication.security.JwtService;
 
 @Service
 public class UserService {
 
-    private static final int ROLE_USER_ID = 2;
-    private static final List<Integer> STAFF_ROLE_IDS = List.of(3, 4);
+    private static final List<RoleType> RESTAURANT_STAFF_ROLES = List.of(RoleType.WAITER, RoleType.KOT_KITCHEN);
 
-    @Autowired
-    private UserRepository repo;
+    private final UserRepository userRepo;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
 
-    @Autowired
-    private RoleRepository roleRepo;
-
-    @Autowired
-    private QuestionRepository questionRepo;
-
-    @Autowired
-    private PasswordEncoder passwordEncoder;
-
-    @Autowired
-    private JwtService jwtService;
-
-    public UserResponseDto registerCustomer(User user) {
-        Role customerRole = roleRepo.findById(ROLE_USER_ID)
-                .orElseThrow(() -> new IllegalStateException("Customer role not configured"));
-        user.setRole(customerRole);
-        return saveNewUser(user);
+    public UserService(UserRepository userRepo, PasswordEncoder passwordEncoder, JwtService jwtService) {
+        this.userRepo = userRepo;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
     }
 
-    public UserResponseDto registerStaff(User user) {
-        Integer requestedRoleId = user.getRole() != null ? user.getRole().getRoleid() : null;
-        if (requestedRoleId == null || !STAFF_ROLE_IDS.contains(requestedRoleId)) {
-            throw new IllegalArgumentException("Staff role must be Waiter (3) or Cook (4)");
+    public LoginResponse login(String username, String rawPassword) {
+        User user = userRepo.findByUsername(username.trim())
+                .orElseThrow(() -> new IllegalArgumentException("Invalid username or password"));
+
+        if (!passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
+            throw new IllegalArgumentException("Invalid username or password");
         }
-        Role staffRole = roleRepo.findById(requestedRoleId)
-                .orElseThrow(() -> new IllegalArgumentException("Invalid staff role"));
-        user.setRole(staffRole);
-        return saveNewUser(user);
+        if (!user.isActive()) {
+            throw new SecurityException("Account is suspended");
+        }
+        return new LoginResponse(jwtService.generateAuthToken(user), UserView.from(user));
     }
 
-    private UserResponseDto saveNewUser(User user) {
-        if (user.getUsername() == null || user.getUsername().isBlank()) {
-            throw new IllegalArgumentException("Username is required");
-        }
-        if (user.getPassword() == null || user.getPassword().isBlank()) {
-            throw new IllegalArgumentException("Password is required");
-        }
-        if (repo.existsByUsername(user.getUsername().trim())) {
-            throw new IllegalStateException("USERNAME_EXISTS");
-        }
-        if (user.getMobileno() != null && !user.getMobileno().isBlank()
-                && repo.existsByMobileno(user.getMobileno().trim())) {
-            throw new IllegalStateException("MOBILE_EXISTS");
-        }
-
-        if (user.getQuestion() != null && user.getQuestion().getQuestionid() != null) {
-            Question q = questionRepo.findById(user.getQuestion().getQuestionid())
-                    .orElseThrow(() -> new IllegalArgumentException("Invalid security question"));
-            user.setQuestion(q);
-        }
-
-        user.setUsername(user.getUsername().trim());
-        user.setPassword(passwordEncoder.encode(user.getPassword()));
-        if (user.getAnswer() != null) {
-            user.setAnswer(passwordEncoder.encode(normalizeAnswer(user.getAnswer())));
-        }
-
-        User saved = repo.save(user);
-        return UserResponseDto.from(saved);
+    public UserView getProfile(UUID userId) {
+        return userRepo.findById(userId)
+                .map(UserView::from)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
     }
 
-    public LoginResponseDto login(String username, String rawPassword) {
-        User user = repo.findByUsername(username).orElse(null);
-
-        if (user == null) {
-            throw new RuntimeException("USER_NOT_FOUND");
+    @Transactional
+    public void changePassword(UUID userId, String currentPassword, String newPassword) {
+        User user = userRepo.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+        if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            throw new IllegalArgumentException("Current password is incorrect");
         }
-
-        if (!matchesWithLegacyUpgrade(rawPassword, user.getPassword(), upgraded -> {
-            user.setPassword(upgraded);
-            repo.save(user);
-        })) {
-            throw new RuntimeException("WRONG_PASSWORD");
-        }
-
-        String token = jwtService.generateAuthToken(user);
-        return new LoginResponseDto(token, UserResponseDto.from(user));
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepo.save(user);
     }
 
-    public String getQuestion(String username) {
-        User user = repo.findByUsername(username).orElse(null);
-        if (user == null || user.getQuestion() == null) return null;
-        return user.getQuestion().getQuestion();
+    @Transactional
+    public UserView createRestaurantAdmin(CreateRestaurantAdminRequest req) {
+        return createUser(
+                req.restaurantId(), null, req.username(), req.fullName(),
+                req.password(), req.mobileNo(), RoleType.COUNTER_MANAGER);
     }
 
-    public VerifyAnswerResponseDto verifyAnswer(String username, String rawAnswer) {
-        User user = repo.findByUsername(username).orElse(null);
-        if (user == null || rawAnswer == null || user.getAnswer() == null) {
-            return new VerifyAnswerResponseDto(false, null);
+    @Transactional
+    public UserView createStaff(UUID restaurantId, CreateStaffRequest req) {
+        if (restaurantId == null) {
+            throw new SecurityException("Restaurant scope is required");
         }
-
-        String normalized = normalizeAnswer(rawAnswer);
-        boolean matched;
-        if (isBcryptHash(user.getAnswer())) {
-            matched = passwordEncoder.matches(normalized, user.getAnswer());
-        } else {
-            // Transparently migrate legacy plaintext security answers on verification
-            matched = user.getAnswer().trim().equalsIgnoreCase(rawAnswer.trim());
-            if (matched) {
-                user.setAnswer(passwordEncoder.encode(normalized));
-                repo.save(user);
-            }
+        if (!RESTAURANT_STAFF_ROLES.contains(req.role())) {
+            throw new IllegalArgumentException("Staff role must be WAITER or KOT_KITCHEN");
         }
-
-        if (!matched) {
-            return new VerifyAnswerResponseDto(false, null);
-        }
-        return new VerifyAnswerResponseDto(true, jwtService.generateResetToken(user.getUsername()));
+        return createUser(
+                restaurantId, req.kitchenStationId(), req.username(), req.fullName(),
+                req.password(), req.mobileNo(), req.role());
     }
 
-    public boolean updatePassword(String username, String newPassword, String resetToken, String authenticatedUsername) {
-        boolean authorizedByResetToken = jwtService.validateResetToken(resetToken, username);
-        boolean authorizedBySessionUser = authenticatedUsername != null && authenticatedUsername.equals(username);
-
-        if (!authorizedByResetToken && !authorizedBySessionUser) {
-            throw new SecurityException("INVALID_RESET_TOKEN");
-        }
-        if (newPassword == null || newPassword.isBlank()) {
-            throw new IllegalArgumentException("Password is required");
-        }
-
-        User user = repo.findByUsername(username).orElse(null);
-        if (user == null) return false;
-        user.setPassword(passwordEncoder.encode(newPassword));
-        repo.save(user);
-        return true;
-    }
-
-    public List<UserResponseDto> getStaff() {
-        return repo.findByRole_RoleidIn(STAFF_ROLE_IDS)
+    public List<UserView> listStaff(UUID restaurantId) {
+        return userRepo.findByRestaurantIdAndRoleInOrderByCreatedAtDesc(restaurantId, RESTAURANT_STAFF_ROLES)
                 .stream()
-                .map(UserResponseDto::from)
+                .map(UserView::from)
                 .toList();
     }
 
-    public void deleteStaff(int id) {
-        User user = repo.findById(id)
+    public List<UserView> listRestaurantManagers(UUID restaurantId) {
+        return userRepo.findByRestaurantIdAndRole(restaurantId, RoleType.COUNTER_MANAGER)
+                .stream()
+                .map(UserView::from)
+                .toList();
+    }
+
+    @Transactional
+    public UserView setStaffActive(UUID restaurantId, UUID staffId, boolean active) {
+        User staff = loadTenantStaff(restaurantId, staffId);
+        staff.setActive(active);
+        return UserView.from(userRepo.save(staff));
+    }
+
+    @Transactional
+    public void resetStaffPassword(UUID restaurantId, UUID staffId, String newPassword) {
+        User staff = loadTenantStaff(restaurantId, staffId);
+        staff.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepo.save(staff);
+    }
+
+    @Transactional
+    public void deleteStaff(UUID restaurantId, UUID staffId) {
+        User staff = loadTenantStaff(restaurantId, staffId);
+        userRepo.delete(staff);
+    }
+
+    @Transactional
+    public void resetUserPasswordAsSystemAdmin(UUID userId, String newPassword) {
+        User user = userRepo.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+        if (user.getRole() == RoleType.SYSTEM_ADMIN) {
+            throw new SecurityException("Cannot reset system admin via platform endpoint");
+        }
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepo.save(user);
+    }
+
+    @Transactional
+    public void deleteByRestaurantId(UUID restaurantId) {
+        userRepo.deleteByRestaurantId(restaurantId);
+    }
+
+    private User loadTenantStaff(UUID restaurantId, UUID staffId) {
+        User user = userRepo.findById(staffId)
                 .orElseThrow(() -> new IllegalArgumentException("Staff user not found"));
-        Integer roleId = user.getRole() != null ? user.getRole().getRoleid() : null;
-        if (roleId == null || !STAFF_ROLE_IDS.contains(roleId)) {
-            throw new IllegalArgumentException("Cannot delete non-staff user");
+        if (!restaurantId.equals(user.getRestaurantId()) || !RESTAURANT_STAFF_ROLES.contains(user.getRole())) {
+            throw new SecurityException("Access denied for this staff account");
         }
-        repo.deleteById(id);
+        return user;
     }
 
-    public boolean isUsernameExists(String username) {
-        return repo.existsByUsername(username);
-    }
-
-    public String getUsernameById(int id) {
-        return repo.findUsernameById(id)
-                .orElse("Unknown User");
-    }
-
-    public UserResponseDto getUserProfile(int userid) {
-        return repo.findById(userid)
-                .map(UserResponseDto::from)
-                .orElse(null);
-    }
-
-    private boolean matchesWithLegacyUpgrade(
-            String rawValue,
-            String storedValue,
-            java.util.function.Consumer<String> onUpgrade) {
-        if (rawValue == null || storedValue == null) {
-            return false;
+    private UserView createUser(
+            UUID restaurantId,
+            UUID kitchenStationId,
+            String username,
+            String fullName,
+            String rawPassword,
+            String mobileNo,
+            RoleType role) {
+        String cleanUsername = username.trim();
+        if (userRepo.existsByUsername(cleanUsername)) {
+            throw new IllegalStateException("USERNAME_EXISTS");
         }
-        if (isBcryptHash(storedValue)) {
-            return passwordEncoder.matches(rawValue, storedValue);
-        }
-        // Legacy plaintext migration path
-        if (storedValue.equals(rawValue)) {
-            onUpgrade.accept(passwordEncoder.encode(rawValue));
-            return true;
-        }
-        return false;
-    }
-
-    private static boolean isBcryptHash(String value) {
-        return value.startsWith("$2a$") || value.startsWith("$2b$") || value.startsWith("$2y$");
-    }
-
-    private static String normalizeAnswer(String answer) {
-        return answer.trim().toLowerCase(Locale.ROOT);
+        User user = new User();
+        user.setRestaurantId(restaurantId);
+        user.setKitchenStationId(role == RoleType.KOT_KITCHEN ? kitchenStationId : null);
+        user.setUsername(cleanUsername);
+        user.setFullName(fullName.trim());
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        user.setMobileNo(mobileNo != null ? mobileNo.trim() : null);
+        user.setRole(role);
+        user.setActive(true);
+        return UserView.from(userRepo.save(user));
     }
 }

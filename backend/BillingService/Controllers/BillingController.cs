@@ -3,96 +3,98 @@ using BillingService.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
-namespace BillingService.Controllers
+namespace BillingService.Controllers;
+
+public record PaymentRequest(string? Method);
+
+[ApiController]
+[Route("api/v1/billing")]
+[Authorize]
+public class BillingController : ControllerBase
 {
-    [ApiController]
-    [Route("api/billing")]
-    [Authorize]
-    public class BillingController : ControllerBase
+    private readonly BillingServiceLogic _billing;
+
+    public BillingController(BillingServiceLogic billing) => _billing = billing;
+
+    [HttpPost("sessions/{tableSessionId:guid}/finish")]
+    [Authorize(Roles = "GUEST_TABLE,WAITER,COUNTER_MANAGER")]
+    public async Task<IActionResult> FinishMeal(Guid tableSessionId)
     {
-        private readonly BillingServiceLogic _billingService;
-
-        public BillingController(BillingServiceLogic billingService)
+        if (!TryValidateSessionAccess(tableSessionId, out var restaurantId)) return Forbid();
+        try
         {
-            _billingService = billingService;
+            return Ok(await _billing.FinishMealAndGenerateBillAsync(restaurantId, tableSessionId));
         }
+        catch (KeyNotFoundException ex) { return NotFound(new { detail = ex.Message }); }
+        catch (InvalidOperationException ex) { return Conflict(new { detail = ex.Message }); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { detail = ex.Message }); }
+    }
 
-        [HttpPost("generate")]
-        [Authorize(Roles = "Admin")]
-        public IActionResult GenerateBill([FromQuery] int orderId)
+    [HttpGet("sessions/{tableSessionId:guid}")]
+    [Authorize(Roles = "GUEST_TABLE,WAITER,COUNTER_MANAGER")]
+    public async Task<IActionResult> GetBill(Guid tableSessionId)
+    {
+        if (!TryValidateSessionAccess(tableSessionId, out var restaurantId)) return Forbid();
+        try
         {
-            try
-            {
-                var bill = _billingService.GenerateBill(orderId);
-                return Ok(bill);
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(ex.Message);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
+            return Ok(await _billing.GetBillBySessionAsync(restaurantId, tableSessionId));
         }
+        catch (KeyNotFoundException ex) { return NotFound(new { detail = ex.Message }); }
+    }
 
-        [HttpGet("by-order/{orderId}")]
-        [Authorize(Roles = "User,Admin")]
-        public IActionResult GetBillByOrder(int orderId)
+    [HttpPost("sessions/{tableSessionId:guid}/pay-online")]
+    [Authorize(Roles = "GUEST_TABLE,COUNTER_MANAGER")]
+    public async Task<IActionResult> PayOnline(Guid tableSessionId, [FromBody] PaymentRequest? req)
+    {
+        if (!TryValidateSessionAccess(tableSessionId, out var restaurantId)) return Forbid();
+        try
         {
-            try
-            {
-                var (userId, isAdmin) = GetCallerIdentity();
-                var bill = _billingService.GetBillByOrderId(orderId, userId, isAdmin);
-                return Ok(bill);
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(ex.Message);
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return StatusCode(403, ex.Message);
-            }
+            return Ok(await _billing.PayOnlineAsync(restaurantId, tableSessionId, req?.Method ?? "UPI"));
         }
+        catch (KeyNotFoundException ex) { return NotFound(new { detail = ex.Message }); }
+    }
 
-        [HttpGet("status-map")]
-        [Authorize(Roles = "Admin")]
-        public IActionResult GetPaymentStatusMap()
+    [HttpPost("sessions/{tableSessionId:guid}/pay-at-counter")]
+    [Authorize(Roles = "GUEST_TABLE,WAITER")]
+    public async Task<IActionResult> PayAtCounter(Guid tableSessionId)
+    {
+        if (!TryValidateSessionAccess(tableSessionId, out var restaurantId)) return Forbid();
+        try
         {
-            return Ok(_billingService.GetPaymentStatusMap());
+            return Ok(await _billing.SelectPayAtCounterAsync(restaurantId, tableSessionId));
         }
+        catch (KeyNotFoundException ex) { return NotFound(new { detail = ex.Message }); }
+        catch (InvalidOperationException ex) { return Conflict(new { detail = ex.Message }); }
+    }
 
-        [HttpPut("pay/{orderId}")]
-        [Authorize(Roles = "User,Admin")]
-        public IActionResult PayBill(int orderId)
+    [HttpPost("sessions/{tableSessionId:guid}/settle-counter")]
+    [Authorize(Roles = "COUNTER_MANAGER")]
+    public async Task<IActionResult> SettleCounter(Guid tableSessionId, [FromBody] PaymentRequest? req)
+    {
+        var restaurantId = Guid.Parse(User.FindFirstValue("restaurantId")!);
+        try
         {
-            try
-            {
-                var (userId, isAdmin) = GetCallerIdentity();
-                _billingService.PayBill(orderId, userId, isAdmin);
-                return Ok("Payment successful");
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(ex.Message);
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return StatusCode(403, ex.Message);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
+            return Ok(await _billing.SettleAtCounterAsync(restaurantId, tableSessionId, req?.Method ?? "CASH"));
         }
+        catch (KeyNotFoundException ex) { return NotFound(new { detail = ex.Message }); }
+    }
 
-        private (int? userId, bool isAdmin) GetCallerIdentity()
+    [HttpGet("counter/overview")]
+    [Authorize(Roles = "COUNTER_MANAGER")]
+    public async Task<IActionResult> CounterOverview()
+    {
+        var restaurantId = Guid.Parse(User.FindFirstValue("restaurantId")!);
+        return Ok(await _billing.GetCounterOverviewAsync(restaurantId));
+    }
+
+    private bool TryValidateSessionAccess(Guid requestedSessionId, out Guid restaurantId)
+    {
+        restaurantId = Guid.Parse(User.FindFirstValue("restaurantId")!);
+        if (User.IsInRole("GUEST_TABLE"))
         {
-            string? idClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
-            int? userId = int.TryParse(idClaim, out int parsed) ? parsed : null;
-            bool isAdmin = User.IsInRole("Admin");
-            return (userId, isAdmin);
+            string? tokenSession = User.FindFirstValue("tableSessionId");
+            return Guid.TryParse(tokenSession, out var parsed) && parsed == requestedSessionId;
         }
+        return true;
     }
 }
